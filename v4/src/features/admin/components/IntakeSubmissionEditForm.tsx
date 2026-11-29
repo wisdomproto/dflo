@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getCountries } from '@/shared/data/countries';
 import { updateSubmission, adminUploadFiles } from '@/features/admin/services/intakeSubmissionService';
 import { INTAKE_LABELS } from '@/features/intake/intakeLabels';
 import { validateFile } from '@/features/intake/publicIntakeService';
@@ -13,6 +14,7 @@ import type {
 // 라벨/옵션은 한국어(스태프용). 옵션 코드값은 공개 폼과 동일해 승인 시 그대로 넘어간다.
 
 const L = INTAKE_LABELS.ko;
+const countryOptions = getCountries('ko').map(({ code, label }) => ({ value: code, label }));
 
 function emptySurvey(): IntakeSurvey {
   return {
@@ -215,6 +217,12 @@ export default function IntakeSubmissionEditForm({ sub, onCancel, onSaved }: Pro
         </Field>
         <Field label="생년월일"><input type="date" className={inputCls} value={c.birth_date} onChange={(e) => setCol({ birth_date: e.target.value })} /></Field>
         <Field label="국가(코드)"><input className={inputCls} value={c.country} onChange={(e) => setCol({ country: e.target.value })} placeholder="KR / TH / US ..." /></Field>
+        <Field label={L.motherGrowthRef}>
+          <Select value={s.mother_growth_ref_country ?? ''} onChange={(v) => setSv({ mother_growth_ref_country: v || null })} opts={countryOptions} />
+        </Field>
+        <Field label={L.fatherGrowthRef}>
+          <Select value={s.father_growth_ref_country ?? ''} onChange={(v) => setSv({ father_growth_ref_country: v || null })} opts={countryOptions} />
+        </Field>
         <Field label="현재 키(cm)"><input type="number" className={inputCls} value={c.current_height} onChange={(e) => setCol({ current_height: e.target.value })} /></Field>
         <Field label="현재 몸무게(kg)"><input type="number" className={inputCls} value={c.current_weight} onChange={(e) => setCol({ current_weight: e.target.value })} /></Field>
         <Field label="아버지 키(cm)"><input type="number" className={inputCls} value={c.father_height} onChange={(e) => setCol({ father_height: e.target.value })} /></Field>

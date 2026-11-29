@@ -47,7 +47,6 @@ function initialState(lang: IntakeLang): IntakeFormState {
     birthMonth: '',
     birthDay: '',
     country: LANG_DEFAULT_COUNTRY[lang],
-    growth_ref: LANG_DEFAULT_COUNTRY[lang],
     father_height: '',
     mother_height: '',
     desired_height: '',

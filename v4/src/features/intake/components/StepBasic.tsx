@@ -17,6 +17,7 @@ export function StepBasic({ lang, state, set, L, errors }: StepProps) {
     value: c.code,
     label: `${c.flag} ${c.label}`,
   }));
+  const parentCountryOptions = [{ value: '', label: '—' }, ...countryOptions];
   return (
     <div className="flex flex-col gap-5">
       <h2 className="text-lg font-bold text-slate-800">{L.s1Title}</h2>
@@ -85,12 +86,10 @@ export function StepBasic({ lang, state, set, L, errors }: StepProps) {
         error={errors.birth}
       />
 
-      {/* 거주국 = 광고 지역 데이터. 성장 기준 = 예측키 계산용(부모에겐 'CDC/WHO' 대신 나라로 묻는다).
-          둘은 보통 같으므로 거주국을 고르면 성장 기준을 같은 나라로 맞춰준다(다르면 직접 변경). */}
       <SearchSelectField
         label={L.country}
         value={state.country}
-        onChange={(v) => set({ country: v, growth_ref: v })}
+        onChange={(v) => set({ country: v })}
         options={countryOptions}
         searchPlaceholder={L.countrySearch}
         emptyText={L.countryEmpty}
@@ -99,13 +98,21 @@ export function StepBasic({ lang, state, set, L, errors }: StepProps) {
       />
 
       <SearchSelectField
-        label={L.growthRef}
-        value={state.growth_ref || state.country}
-        onChange={(v) => set({ growth_ref: v })}
-        options={countryOptions}
+        label={L.motherGrowthRef}
+        value={state.survey.mother_growth_ref_country ?? ''}
+        onChange={(v) => set({ survey: { ...state.survey, mother_growth_ref_country: v || null } })}
+        options={parentCountryOptions}
         searchPlaceholder={L.countrySearch}
         emptyText={L.countryEmpty}
-        hint={L.growthRefHint}
+      />
+
+      <SearchSelectField
+        label={L.fatherGrowthRef}
+        value={state.survey.father_growth_ref_country ?? ''}
+        onChange={(v) => set({ survey: { ...state.survey, father_growth_ref_country: v || null } })}
+        options={parentCountryOptions}
+        searchPlaceholder={L.countrySearch}
+        emptyText={L.countryEmpty}
       />
 
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">

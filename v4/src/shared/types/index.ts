@@ -115,6 +115,8 @@ export interface IntakeSurvey {
   acquisition_keyword?: string | null;
   /** 성장 기준 국가(ISO) — 부모가 고른 나라 그대로 */
   growth_ref_country?: string | null;
+  mother_growth_ref_country?: string | null;
+  father_growth_ref_country?: string | null;
   /** 위 나라가 뜻하는 성장 표준. 접수 시점 매핑을 굳혀 둔다(규칙이 바뀌어도 소급 왜곡 없음) */
   growth_standard?: 'KR' | 'TH' | 'CN' | 'US' | 'ID' | 'WHO' | null;
   /** 출생: 임신 주수 (주) */
