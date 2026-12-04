@@ -4,21 +4,23 @@ import {
   fetchSubmissions,
   updateSubmissionNote,
 } from '@/features/admin/services/intakeSubmissionService';
+import IntakeTreatmentCalendar from '@/features/admin/components/IntakeTreatmentCalendar';
 import IntakeSubmissionDetail from '@/features/admin/components/IntakeSubmissionDetail';
 import { countryFlag, countryLabel } from '@/shared/data/countries';
 import type { IntakeSubmission, IntakeLang } from '@/features/intake/types';
 
 // ================================================
 // AdminIntakePage — 설문 접수함
-// 공개 설문 제출 목록(대기/승인/반려/전체) + 우측 상세 + 승인/반려.
+// 공개 설문 접수 목록과 단계별 승인, 진료 달력.
 // ================================================
 
-type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
+type StatusFilter = IntakeSubmission['status'] | 'all';
 
 const FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: '전체' },
   { key: 'pending', label: '대기' },
-  { key: 'approved', label: '승인' },
+  { key: 'consultation_approved', label: '상담승인' },
+  { key: 'approved', label: '진료승인' },
   { key: 'rejected', label: '반려' },
 ];
 
@@ -109,12 +111,14 @@ function fmtDate(iso: string): string {
 function StatusBadge({ status }: { status: IntakeSubmission['status'] }) {
   const map: Record<IntakeSubmission['status'], string> = {
     pending: 'bg-amber-100 text-amber-700',
+    consultation_approved: 'bg-blue-100 text-blue-700',
     approved: 'bg-emerald-100 text-emerald-700',
     rejected: 'bg-red-100 text-red-600',
   };
   const label: Record<IntakeSubmission['status'], string> = {
     pending: '대기',
-    approved: '승인',
+    consultation_approved: '상담승인',
+    approved: '진료승인',
     rejected: '반려',
   };
   return (
@@ -130,18 +134,22 @@ export default function AdminIntakePage() {
   const [countryFilter, setCountryFilter] = useState<string>('all');
   const [subs, setSubs] = useState<IntakeSubmission[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showSurvey, setShowSurvey] = useState(false);
+  const [calendarKey, setCalendarKey] = useState('');
   const [memoTarget, setMemoTarget] = useState<IntakeSubmission | null>(null);
 
   // 전체를 한 번 fetch → 국가/상태는 클라에서 필터링(국가별 미처리 배지 계산 위해).
   async function load() {
     try {
       setLoading(true);
+      setLoadError(false);
       const data = await fetchSubmissions('all');
       setSubs(data);
       setSelectedId((prev) => (prev && data.some((s) => s.id === prev) ? prev : null));
     } catch {
-      setSubs([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -163,7 +171,7 @@ export default function AdminIntakePage() {
   const byCountry = countryFilter === 'all' ? subs : subs.filter((s) => s.country === countryFilter);
   const filtered = statusFilter === 'all' ? byCountry : byCountry.filter((s) => s.status === statusFilter);
 
-  const selected = subs.find((s) => s.id === selectedId) ?? null;
+  const selected = filtered.find((s) => s.id === selectedId) ?? null;
 
   const countryTabs = [
     { code: 'all', label: '전체', flag: '🌐' },
@@ -226,7 +234,7 @@ export default function AdminIntakePage() {
           <button
             key={f.key}
             type="button"
-            onClick={() => setStatusFilter(f.key)}
+              onClick={() => { setStatusFilter(f.key); setShowSurvey(false); }}
             className={
               'rounded-full px-3 py-1 text-xs font-medium transition ' +
               (statusFilter === f.key
@@ -247,6 +255,11 @@ export default function AdminIntakePage() {
             <div className="flex items-center justify-center py-20 text-sm text-gray-400">
               불러오는 중...
             </div>
+          ) : loadError ? (
+            <div className="space-y-2 p-4 text-sm">
+              <p role="alert" className="text-red-600">설문 접수 목록을 불러오지 못했습니다.</p>
+              <button type="button" className="font-semibold text-blue-700" onClick={() => void load()}>다시 불러오기</button>
+            </div>
           ) : filtered.length === 0 ? (
             <div className="flex items-center justify-center py-20 text-sm text-gray-400">
               {statusFilter === 'pending'
@@ -264,7 +277,7 @@ export default function AdminIntakePage() {
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedId(s.id)}
+                      onClick={() => { setSelectedId(s.id); setShowSurvey(false); }}
                       className="flex w-full flex-col gap-1 px-4 pb-1.5 pt-3 text-left"
                     >
                       <div className="flex items-center gap-2">
@@ -313,24 +326,34 @@ export default function AdminIntakePage() {
 
         {/* Detail */}
         <div>
-          {selected ? (
-            <IntakeSubmissionDetail
-              key={selected.id}
-              sub={selected}
-              onApproved={(childId) => {
-                load();
-                navigate(`/admin/patients/${childId}`);
-              }}
-              onRejected={() => {
-                setSelectedId(null);
-                load();
-              }}
-              onReopened={() => {
-                // 대기로 되돌린 뒤 선택 유지 — load() 가 기존 selectedId 를 보존한다.
-                load();
-              }}
-              onUpdated={load}
+          {selected?.status === 'approved' && selected.child_id && !showSurvey ? (
+            <IntakeTreatmentCalendar
+              key={selected.child_id}
+              childId={selected.child_id}
+              name={selected.name || '환자'}
+              accessKey={calendarKey}
+              onAccessKey={setCalendarKey}
+              onSurvey={() => setShowSurvey(true)}
+              onPatient={() => navigate(`/admin/patients/${selected.child_id}`)}
             />
+          ) : selected ? (
+            <>
+              {selected.status === 'approved' && selected.child_id && (
+                <button type="button" className="mb-3 text-sm font-semibold text-blue-700" onClick={() => setShowSurvey(false)}>달력 보기</button>
+              )}
+              <IntakeSubmissionDetail
+                key={selected.id}
+                sub={selected}
+                onConsultationApproved={() => { setStatusFilter('consultation_approved'); void load(); }}
+                onTreatmentApproved={() => { setShowSurvey(false); setStatusFilter('approved'); void load(); }}
+                onRejected={() => {
+                  setSelectedId(null);
+                  void load();
+                }}
+                onReopened={() => { setStatusFilter('pending'); void load(); }}
+                onUpdated={load}
+              />
+            </>
           ) : (
             <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white py-20 text-sm text-gray-400">
               왼쪽 목록에서 설문을 선택하세요

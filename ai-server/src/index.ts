@@ -21,6 +21,7 @@ import { caseRoundsRouter } from './routes/caseRounds.js';
 import { treatmentCasesRouter } from './routes/treatmentCases.js';
 import { reservationRouter } from './routes/reservation.js';
 import { intakeRouter } from './routes/intake.js';
+import { intakeCalendarRouter } from './routes/intakeCalendar.js';
 import { startScheduler } from './services/scheduler.js';
 
 const app = express();
@@ -103,6 +104,7 @@ app.use('/api/reservations', reservationRouter);
 
 // 셀프 설문 접수 알림(공개) — 설문 자체는 클라가 anon 으로 insert, 여기선 token 으로 읽어 텔레그램만.
 app.use('/api/intake', intakeRouter);
+app.use('/api/intake-calendar', intakeCalendarRouter);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });

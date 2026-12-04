@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/shared/lib/supabase';
 import { countryLabel } from '@/shared/data/countries';
 import {
-  approveSubmission,
+  approveConsultation,
+  approveTreatment,
   rejectSubmission,
   reopenSubmission,
   suggestChartNumber,
@@ -82,7 +83,8 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 
 interface Props {
   sub: IntakeSubmission;
-  onApproved: (childId: string) => void;
+  onConsultationApproved: () => void;
+  onTreatmentApproved: () => void;
   onRejected: () => void;
   onReopened: () => void;
   onUpdated: () => void;
@@ -90,7 +92,8 @@ interface Props {
 
 export default function IntakeSubmissionDetail({
   sub,
-  onApproved,
+  onConsultationApproved,
+  onTreatmentApproved,
   onRejected,
   onReopened,
   onUpdated,
@@ -98,12 +101,27 @@ export default function IntakeSubmissionDetail({
   const navigate = useNavigate();
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [approveOpen, setApproveOpen] = useState(false);
+  const [approvingConsultation, setApprovingConsultation] = useState(false);
+  const [consultationError, setConsultationError] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [reopenError, setReopenError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [zipping, setZipping] = useState(false);
+
+  const consult = async () => {
+    setApprovingConsultation(true);
+    setConsultationError(null);
+    try {
+      await approveConsultation(sub.id);
+      onConsultationApproved();
+    } catch (error) {
+      setConsultationError(error instanceof Error ? error.message : '상담승인에 실패했습니다.');
+    } finally {
+      setApprovingConsultation(false);
+    }
+  };
 
   // 반려된 제출을 다시 대기로. 되돌리기 쉬운 저위험 액션이라 별도 확인 모달 없이 바로 처리.
   const reopen = async () => {
@@ -470,57 +488,41 @@ export default function IntakeSubmissionDetail({
         )}
       </Section>
 
-      {/* Footer actions — 반려된 제출은 사유 표시 + [승인]/[다시 대기로], 그 외는 [승인]/[반려] */}
-      {sub.status === 'rejected' ? (
-        <div className="space-y-2 pt-1">
-          {sub.reject_reason && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">
-              반려 사유: {sub.reject_reason}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setApproveOpen(true)}
-              className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
-            >
-              승인
-            </button>
-            <button
-              type="button"
-              onClick={reopen}
-              disabled={reopening}
-              className="flex-1 rounded-lg border border-amber-300 bg-amber-50 py-2.5 text-sm font-semibold text-amber-700 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {reopening ? '처리 중…' : '🔄 다시 대기로'}
-            </button>
-          </div>
-          {reopenError && <p className="text-xs text-red-600">{reopenError}</p>}
-        </div>
-      ) : (
-        <div className="flex gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => setApproveOpen(true)}
-            className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
-          >
-            승인
-          </button>
-          <button
-            type="button"
-            onClick={() => setRejectOpen(true)}
-            className="flex-1 rounded-lg border border-red-200 bg-white py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50"
-          >
-            반려
-          </button>
-        </div>
+      {sub.reject_reason && sub.status === 'rejected' && (
+        <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">반려 사유: {sub.reject_reason}</p>
       )}
+      <div className="flex gap-2 pt-1">
+        {(sub.status === 'pending' || sub.status === 'rejected') && (
+          <button type="button" onClick={consult} disabled={approvingConsultation || reopening}
+            className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+            {approvingConsultation ? '처리 중…' : '상담승인'}
+          </button>
+        )}
+        {sub.status === 'pending' && (
+          <button type="button" onClick={() => setRejectOpen(true)} disabled={approvingConsultation}
+            className="flex-1 rounded-lg border border-red-200 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50">반려</button>
+        )}
+        {sub.status === 'rejected' && (
+          <button type="button" onClick={reopen} disabled={reopening || approvingConsultation}
+            className="flex-1 rounded-lg border border-amber-300 bg-amber-50 py-2.5 text-sm font-semibold text-amber-700 disabled:opacity-50">
+            {reopening ? '처리 중…' : '다시 대기로'}
+          </button>
+        )}
+        {sub.status === 'consultation_approved' && (
+          <button type="button" onClick={() => setApproveOpen(true)}
+            className="flex-1 rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">진료승인</button>
+        )}
+      </div>
+      {(consultationError || reopenError) && <p role="alert" className="text-xs text-red-600">{consultationError || reopenError}</p>}
 
       {approveOpen && (
         <ApproveModal
           sub={sub}
           onClose={() => setApproveOpen(false)}
-          onApproved={onApproved}
+          onApproved={() => {
+            setApproveOpen(false);
+            onTreatmentApproved();
+          }}
         />
       )}
       {rejectOpen && (
@@ -577,7 +579,7 @@ function ApproveModal({
 }: {
   sub: IntakeSubmission;
   onClose: () => void;
-  onApproved: (childId: string) => void;
+  onApproved: () => void;
 }) {
   const [chartNumber, setChartNumber] = useState('');
   const [loadingSuggest, setLoadingSuggest] = useState(true);
@@ -606,8 +608,8 @@ function ApproveModal({
     setSubmitting(true);
     setError(null);
     try {
-      const childId = await approveSubmission(sub, chartNumber.trim());
-      onApproved(childId);
+      await approveTreatment(sub.id, chartNumber);
+      onApproved();
     } catch (e) {
       setError(e instanceof Error ? e.message : '승인 처리에 실패했습니다.');
       setSubmitting(false);
@@ -624,7 +626,7 @@ function ApproveModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-slate-200 px-5 py-3 text-sm font-semibold text-slate-900">
-          설문 승인 — 환자 등록
+          진료승인 및 환자 등록
         </div>
         <div className="flex flex-col gap-3 px-5 py-4">
           <div className="text-xs text-slate-500">
@@ -656,7 +658,7 @@ function ApproveModal({
             disabled={!chartNumber.trim() || submitting}
             className="rounded bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {submitting ? '등록 중…' : '승인 + 환자 등록'}
+            {submitting ? '등록 중…' : '진료승인 및 환자 등록'}
           </button>
         </div>
       </div>

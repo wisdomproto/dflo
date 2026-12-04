@@ -2,12 +2,9 @@ import { supabase } from '@/shared/lib/supabase';
 import { logger } from '@/shared/lib/logger';
 import type { IntakeSubmission, UploadMeta } from '@/features/intake/types';
 import { uploadOne } from '@/features/intake/publicIntakeService';
-import { createPatient } from './adminService';
-import { getOrCreateIntakeVisit } from '@/features/hospital/services/visitService';
-import { upsertMeasurementField } from '@/features/hospital/services/hospitalMeasurementService';
 
 export async function fetchSubmissions(
-  status: 'pending' | 'approved' | 'rejected' | 'all' = 'pending',
+  status: IntakeSubmission['status'] | 'all' = 'pending',
 ): Promise<IntakeSubmission[]> {
   let q = supabase
     .from('intake_submissions')
@@ -55,71 +52,24 @@ export async function suggestChartNumber(country?: string | null): Promise<strin
   return (data as string) ?? '';
 }
 
-/**
- * 제출 승인 → children 생성 + intake_survey 이식 + 제출에 child_id 연결.
- * 생성된 child id 반환.
- *
- * 업로드한 X-ray·검사 파일은 intake-uploads 버킷에 그대로 두고, 승인된 제출
- * (status='approved', child_id 연결)을 통해 어드민이 접수함에서 계속 열람한다.
- * 환자 진료 화면(visit + xray_readings/lab_tests)으로의 surfacing 은 후속 작업.
- */
-export async function approveSubmission(
-  sub: IntakeSubmission,
-  chartNumber: string,
-): Promise<string> {
+export async function approveConsultation(id: string): Promise<void> {
+  const { data, error } = await supabase.from('intake_submissions')
+    .update({ status: 'consultation_approved', reviewed_at: new Date().toISOString(), reject_reason: null })
+    .eq('id', id).in('status', ['pending', 'rejected']).select('id').maybeSingle();
+  if (error) throw new Error('상담승인에 실패했습니다.');
+  if (!data) throw new Error('접수 상태가 변경되었습니다. 목록을 새로고침해 주세요.');
+}
+
+export async function approveTreatment(submissionId: string, chartNumber: string): Promise<string> {
   if (!chartNumber.trim()) throw new Error('환자번호를 입력하세요.');
-
-  // 1) children 생성 (먼저 생성해 채번 충돌 등 실패 시 다른 부작용 없게)
-  const child = await createPatient({
-    chart_number: chartNumber.trim(),
-    name: sub.name ?? '(미입력)',
-    gender: (sub.gender ?? 'male') as 'male' | 'female',
-    birth_date: sub.birth_date ?? '2010-01-01',
-    father_height: sub.father_height,
-    mother_height: sub.mother_height,
-    desired_height: sub.desired_height,
-    country: sub.country ?? undefined,
-    name_en: sub.name_en ?? undefined,
-    phone: sub.phone ?? undefined,
-    email: sub.email ?? undefined,
-    address: sub.address ?? undefined,
-    grade: sub.grade ?? undefined,
-    class_height_rank: sub.class_height_rank ?? undefined,
-    intake_survey: sub.intake_survey ?? undefined,
+  const { data, error } = await supabase.rpc('approve_intake_for_treatment', {
+    submission_id: submissionId,
+    patient_chart_number: chartNumber.trim(),
   });
-
-  // 1-b) 현재 키/몸무게가 있으면 초진(is_intake) visit + 측정값 생성 →
-  //      첫 상담 성장그래프·예측키·BMI 가 채워진다. (실패해도 환자 생성은 유지)
-  if (sub.current_height != null || sub.current_weight != null) {
-    try {
-      const measuredDate = (sub.created_at ?? new Date().toISOString()).slice(0, 10);
-      const visit = await getOrCreateIntakeVisit(child.id, measuredDate);
-      const patch: { height?: number; weight?: number } = {};
-      if (sub.current_height != null) patch.height = sub.current_height;
-      if (sub.current_weight != null) patch.weight = sub.current_weight;
-      await upsertMeasurementField({
-        visit_id: visit.id,
-        child_id: child.id,
-        measured_date: measuredDate,
-        patch,
-      });
-    } catch (e) {
-      logger.error('intake current measurement seeding failed', e);
-    }
-  }
-
-  // 2) 제출 상태 갱신 (환자는 이미 생성됨 — 실패해도 로깅만)
-  const { error } = await supabase
-    .from('intake_submissions')
-    .update({
-      status: 'approved',
-      child_id: child.id,
-      reviewed_at: new Date().toISOString(),
-    })
-    .eq('id', sub.id);
-  if (error) logger.error('submission approve update failed', error);
-
-  return child.id;
+  if (error?.code === '23505') throw new Error('이미 사용 중인 환자번호입니다.');
+  if (error?.code === '22023') throw new Error('상담승인 상태를 확인해 주세요.');
+  if (error || typeof data !== 'string') throw new Error('진료승인 및 환자 등록에 실패했습니다.');
+  return data;
 }
 
 /** 설문 내용 수정 저장 — intake_submissions 컬럼 + intake_survey JSONB 통째 교체. */
@@ -155,7 +105,7 @@ export async function rejectSubmission(id: string, reason: string): Promise<void
       reject_reason: reason || null,
       reviewed_at: new Date().toISOString(),
     })
-    .eq('id', id);
+    .eq('id', id).eq('status', 'pending');
   if (error) {
     logger.error('reject failed', error);
     throw new Error('반려 처리에 실패했습니다.');
@@ -171,7 +121,7 @@ export async function reopenSubmission(id: string): Promise<void> {
       reject_reason: null,
       reviewed_at: null,
     })
-    .eq('id', id);
+    .eq('id', id).eq('status', 'rejected');
   if (error) {
     logger.error('reopen failed', error);
     throw new Error('대기로 되돌리지 못했습니다.');

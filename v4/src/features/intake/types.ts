@@ -19,7 +19,7 @@ export interface IntakeSubmission {
   created_at: string;
   lang: IntakeLang;
   country?: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'consultation_approved' | 'approved' | 'rejected';
   name?: string;
   name_en?: string;
   gender?: 'male' | 'female';
