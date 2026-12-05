@@ -39,6 +39,32 @@ intakeWorkflowRouter.post('/conversations', async (req, res) => {
   return res.status(201).json({ id: data });
 });
 
+intakeWorkflowRouter.get('/:id/conversation-summary', async (req, res) => {
+  const { id } = req.params;
+  if (!uuid.test(id)) return res.status(400).json({ error: '접수 기록을 확인하세요.' });
+  const { data, error } = await intakeStaffDb!.from('intake_conversation_summaries')
+    .select('summary, updated_at').eq('submission_id', id).maybeSingle();
+  if (error) return failed(res, error, '');
+  return res.json({ record: data });
+});
+
+intakeWorkflowRouter.put('/:id/conversation-summary', async (req, res) => {
+  const { id } = req.params;
+  const { summary, updatedAt } = req.body ?? {};
+  if (!uuid.test(id) || typeof summary !== 'string' || summary.length > 5000 || !optionalTimestamp(updatedAt)) {
+    return res.status(400).json({ error: '대화 요약과 접수 기록을 확인하세요. 요약은 5,000자까지 저장할 수 있습니다.' });
+  }
+  const table = intakeStaffDb!.from('intake_conversation_summaries');
+  const result = updatedAt === null
+    ? await table.upsert({ submission_id: id, summary: summary.trim() }, { onConflict: 'submission_id', ignoreDuplicates: true })
+      .select('summary, updated_at').maybeSingle()
+    : await table.update({ summary: summary.trim(), updated_at: new Date().toISOString() })
+      .eq('submission_id', id).eq('updated_at', updatedAt).select('summary, updated_at').maybeSingle();
+  if (result.error) return failed(res, result.error, '');
+  if (!result.data) return failed(res, { code: '40001' }, '');
+  return res.json({ record: result.data });
+});
+
 intakeWorkflowRouter.put('/:id', async (req, res) => {
   const { id } = req.params;
   const { stage, status, updatedAt } = req.body ?? {};

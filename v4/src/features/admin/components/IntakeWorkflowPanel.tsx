@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { IntakeSubmission } from '@/features/intake/types';
 import {
-  defaultPatientStatus, patientStatuses, stages,
+  defaultPatientStage, defaultPatientStatus, patientStatuses, stages,
   type IntakeTask, type PatientStage, type PatientStatus, type PatientWorkflow,
   type RemoteVisit, type VisitAction, taskLabels,
 } from '../services/intakeWorkflowService';
@@ -61,7 +61,7 @@ export function IntakeWorkflowPanel({
   onWorkflow: (stage: PatientStage, status: PatientStatus) => Promise<void>;
   onVisit: (action: VisitAction, time?: string) => Promise<void>;
 }) {
-  const currentStage = workflow?.stage ?? 'survey';
+  const currentStage = workflow?.stage ?? defaultPatientStage(sub);
   const currentStatus = workflow?.patient_status ?? defaultPatientStatus(sub);
   const [stage, setStage] = useState(currentStage);
   const [status, setStatus] = useState(currentStatus);

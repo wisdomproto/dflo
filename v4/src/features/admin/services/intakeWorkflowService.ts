@@ -56,6 +56,15 @@ export function defaultPatientStatus(sub: IntakeSubmission): PatientStatus {
   return sub.status === 'consultation_approved' || sub.status === 'approved' ? 'consulting' : 'new';
 }
 
+export function defaultPatientStage(sub: IntakeSubmission): PatientStage {
+  return sub.intake_survey ? 'survey' : 'conversation';
+}
+
+export interface ConversationSummary {
+  summary: string;
+  updated_at: string;
+}
+
 const api = (import.meta.env.VITE_AI_SERVER_URL || 'http://localhost:4000').replace(/\/$/, '') + '/api/intake-workflow';
 
 export class IntakeWorkflowError extends Error {
@@ -85,6 +94,12 @@ export const loadIntakeWorkflows = (key: string, signal?: AbortSignal) =>
   request<IntakeWorkflowSnapshot>(key, '', 'GET', undefined, signal);
 
 export const addIntakeConversation = (key: string, name: string) => request<{ id: string }>(key, '/conversations', 'POST', { name });
+
+export const loadConversationSummary = (key: string, id: string, signal?: AbortSignal) =>
+  request<{ record: ConversationSummary | null }>(key, `/${id}/conversation-summary`, 'GET', undefined, signal);
+
+export const saveConversationSummary = (key: string, id: string, summary: string, updatedAt: string | null) =>
+  request<{ record: ConversationSummary }>(key, `/${id}/conversation-summary`, 'PUT', { summary, updatedAt });
 
 export const updatePatientWorkflow = (key: string, id: string, stage: PatientStage, status: PatientStatus, updatedAt: string | null) =>
   request<{ workflow: PatientWorkflow }>(key, `/${id}`, 'PUT', { stage, status, updatedAt });

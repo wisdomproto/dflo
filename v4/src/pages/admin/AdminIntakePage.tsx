@@ -5,9 +5,10 @@ import {
   updateSubmissionNote,
 } from '@/features/admin/services/intakeSubmissionService';
 import IntakeTreatmentCalendar from '@/features/admin/components/IntakeTreatmentCalendar';
+import IntakeConversationSummary, { readConversationDrafts, type ConversationDrafts } from '@/features/admin/components/IntakeConversationSummary';
 import { IntakeToday, IntakeWorkflowPanel } from '@/features/admin/components/IntakeWorkflowPanel';
 import {
-  addIntakeConversation, defaultPatientStatus, IntakeWorkflowError, loadIntakeWorkflows, patientStatuses,
+  addIntakeConversation, defaultPatientStage, defaultPatientStatus, IntakeWorkflowError, loadIntakeWorkflows, patientStatuses,
   stages, updatePatientWorkflow, updateRemoteVisit,
   type IntakeWorkflowSnapshot, type PatientStage, type PatientStatus,
 } from '@/features/admin/services/intakeWorkflowService';
@@ -147,6 +148,7 @@ export default function AdminIntakePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showSurvey, setShowSurvey] = useState(false);
   const [calendarKey, setCalendarKey] = useState('');
+  const [conversationDrafts, setConversationDrafts] = useState<ConversationDrafts>({});
   const [keyInput, setKeyInput] = useState('');
   const [snapshot, setSnapshot] = useState<IntakeWorkflowSnapshot | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -155,7 +157,7 @@ export default function AdminIntakePage() {
   const [addingConversation, setAddingConversation] = useState(false);
   const [memoTarget, setMemoTarget] = useState<IntakeSubmission | null>(null);
 
-  // 전체를 한 번 fetch → 국가/상태는 클라에서 필터링(국가별 미처리 배지 계산 위해).
+  // 전체를 한 번 읽고 국가·상태는 화면에서 필터링한다.
   async function load() {
     try {
       setLoading(true);
@@ -198,13 +200,9 @@ export default function AdminIntakePage() {
   const workflowMap = new Map((calendarKey ? snapshot?.workflows ?? [] : []).map((record) => [record.submission_id, record]));
   const visitMap = new Map((calendarKey ? snapshot?.visits ?? [] : []).map((visit) => [visit.submission_id, visit]));
 
-  // 국가 목록 + 국가별 미처리(pending) 카운트
-  const countries = [...new Set(subs.map((s) => s.country).filter((c): c is string => !!c))].sort();
-  const pendingByCountry = subs.reduce<Record<string, number>>((acc, s) => {
-    if (s.status === 'pending' && s.country) acc[s.country] = (acc[s.country] ?? 0) + 1;
-    return acc;
-  }, {});
-  const totalPending = subs.filter((s) => s.status === 'pending').length;
+  const countryOptions = [...new Set(subs.map((s) => s.country).filter((code): code is string => !!code))]
+    .map((code) => ({ code, label: countryLabel(code) || code }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'ko'));
 
   // 국가 → 상태 순으로 필터
   const byCountry = countryFilter === 'all' ? subs : subs.filter((s) => s.country === countryFilter);
@@ -216,11 +214,11 @@ export default function AdminIntakePage() {
   ));
   const stageCounts = new Map<PatientStage, number>();
   for (const sub of visibleSubmissions) {
-    const stage = workflowMap.get(sub.id)?.stage ?? 'survey';
+    const stage = workflowMap.get(sub.id)?.stage ?? defaultPatientStage(sub);
     if (sub.status !== 'rejected') stageCounts.set(stage, (stageCounts.get(stage) ?? 0) + 1);
   }
   const filtered = visibleSubmissions.filter((s) => stageFilter === 'all'
-    || (s.status !== 'rejected' && (workflowMap.get(s.id)?.stage ?? 'survey') === stageFilter));
+    || (s.status !== 'rejected' && (workflowMap.get(s.id)?.stage ?? defaultPatientStage(s)) === stageFilter));
 
   const selected = filtered.find((s) => s.id === selectedId) ?? null;
   const selectedWorkflow = selected ? workflowMap.get(selected.id) : undefined;
@@ -236,11 +234,6 @@ export default function AdminIntakePage() {
     setSearch('');
     requestAnimationFrame(() => document.getElementById('intake-selected')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }
-
-  const countryTabs = [
-    { code: 'all', label: '전체', flag: '🌐' },
-    ...countries.map((c) => ({ code: c, label: countryLabel(c) || c, flag: countryFlag(c) || '🏳️' })),
-  ];
 
   return (
     <div className="space-y-4">
@@ -296,6 +289,13 @@ export default function AdminIntakePage() {
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
             className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
+        <label className="text-xs text-slate-600">국가
+          <select value={countryFilter} onChange={(e) => setCountryFilter(e.target.value)}
+            className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+            <option value="all">전체 국가</option>
+            {countryOptions.map(({ code, label }) => <option key={code} value={code}>{label}</option>)}
+          </select>
+        </label>
         <label className="text-xs text-slate-600">환자 상태
           <select value={patientFilter} onChange={(e) => setPatientFilter(e.target.value as PatientStatus | 'all')}
             className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
@@ -327,41 +327,6 @@ export default function AdminIntakePage() {
             <button type="submit" disabled={!conversationName.trim() || addingConversation} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 disabled:opacity-50">새 대화 기록</button>
           </form>
         )}
-      </div>
-
-      {/* Country tabs (with pending badge) */}
-      <div className="flex flex-wrap gap-1.5">
-        {countryTabs.map((c) => {
-          const pending = c.code === 'all' ? totalPending : pendingByCountry[c.code] ?? 0;
-          const active = countryFilter === c.code;
-          return (
-            <button
-              key={c.code}
-              type="button"
-              onClick={() => setCountryFilter(c.code)}
-              className={
-                'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ' +
-                (active
-                  ? 'bg-slate-900 text-white'
-                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50')
-              }
-            >
-              <span>{c.flag}</span>
-              <span>{c.label}</span>
-              {pending > 0 && (
-                <span
-                  className={
-                    'rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ' +
-                    (active ? 'bg-amber-400 text-amber-950' : 'bg-amber-500 text-white')
-                  }
-                  title={`미처리 ${pending}건`}
-                >
-                  {pending}
-                </span>
-              )}
-            </button>
-          );
-        })}
       </div>
 
       {/* Status filter tabs */}
@@ -463,6 +428,25 @@ export default function AdminIntakePage() {
 
         {/* Detail */}
         <div className="space-y-3 scroll-mt-4" id="intake-selected">
+          {selected && calendarKey && snapshot && (
+            <IntakeConversationSummary
+              key={selected.id}
+              id={selected.id}
+              accessKey={calendarKey}
+              draft={conversationDrafts[selected.id]}
+              onImport={async (event) => {
+                try {
+                  const drafts = await readConversationDrafts(event);
+                  if (drafts) {
+                    setConversationDrafts(drafts);
+                    setWorkflowError('');
+                  }
+                } catch (cause) {
+                  setWorkflowError(cause instanceof Error ? cause.message : '대화 요약 파일을 열지 못했습니다.');
+                }
+              }}
+            />
+          )}
           {selected && selected.status !== 'rejected' && calendarKey && snapshot && (
             <IntakeWorkflowPanel
               key={`${selected.id}:${selectedWorkflow?.updated_at ?? selected.status}`}
