@@ -1,41 +1,42 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import rateLimit from 'express-rate-limit';
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, INTAKE_CALENDAR_ACCESS_KEY } = process.env;
-const db = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+export const intakeStaffDb = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
   : null;
 const keyHash = (value: string) => createHash('sha256').update(value).digest();
 const accessHash = INTAKE_CALENDAR_ACCESS_KEY && INTAKE_CALENDAR_ACCESS_KEY.length >= 24
   ? keyHash(INTAKE_CALENDAR_ACCESS_KEY)
   : null;
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const datePattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 export const intakeCalendarRouter = Router();
 
-intakeCalendarRouter.use(rateLimit({
+const limitStaffFailures = rateLimit({
   windowMs: 60_000,
   limit: 15,
   skipSuccessfulRequests: true,
   message: { error: '잠시 후 다시 시도해 주세요.' },
-}));
-
-intakeCalendarRouter.use((req, res, next) => {
+});
+const requireStaffKey: RequestHandler = (req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!db || !accessHash) {
-    res.status(503).json({ error: '캘린더 메모 서버 설정이 필요합니다.' });
+  if (!intakeStaffDb || !accessHash) {
+    res.status(503).json({ error: '환자 관리 접근 키 설정이 필요합니다.' });
     return;
   }
   const authorization = req.get('Authorization') ?? '';
   if (!authorization.startsWith('Bearer ') || !timingSafeEqual(keyHash(authorization.slice(7)), accessHash)) {
-    res.status(401).json({ error: '캘린더 접근 키를 확인해 주세요.' });
+    res.status(401).json({ error: '환자 관리 접근 키를 확인해 주세요.' });
     return;
   }
   next();
-});
+};
+export const intakeStaffAccess = [limitStaffFailures, requireStaffKey];
+intakeCalendarRouter.use(...intakeStaffAccess);
 
 intakeCalendarRouter.get('/:childId', async (req, res) => {
   const { childId } = req.params;
@@ -43,7 +44,7 @@ intakeCalendarRouter.get('/:childId', async (req, res) => {
   if (!uuid.test(childId) || typeof month !== 'string' || !datePattern.test(`${month}-01`)) {
     return res.status(400).json({ error: '환자 또는 날짜가 올바르지 않습니다.' });
   }
-  const { data, error } = await db!.from('intake_calendar_notes')
+  const { data, error } = await intakeStaffDb!.from('intake_calendar_notes')
     .select('note_date, note')
     .eq('child_id', childId)
     .gte('note_date', `${month}-01`)
@@ -60,12 +61,12 @@ intakeCalendarRouter.put('/:childId/:date', async (req, res) => {
     || new Date(timestamp).toISOString().slice(0, 10) !== date || note === null || note.length > 4000) {
     return res.status(400).json({ error: '날짜와 메모 내용을 확인해 주세요.' });
   }
-  const { data: submissions, error: lookupError } = await db!.from('intake_submissions')
+  const { data: submissions, error: lookupError } = await intakeStaffDb!.from('intake_submissions')
     .select('id').eq('child_id', childId).eq('status', 'approved').limit(1);
   if (lookupError) return res.status(500).json({ error: '진료승인 상태를 확인하지 못했습니다.' });
   if (!submissions.length) return res.status(404).json({ error: '진료승인된 환자만 메모를 저장할 수 있습니다.' });
 
-  const table = db!.from('intake_calendar_notes');
+  const table = intakeStaffDb!.from('intake_calendar_notes');
   const { error } = note
     ? await table.upsert({ child_id: childId, note_date: date, note })
     : await table.delete().eq('child_id', childId).eq('note_date', date);

@@ -5,6 +5,12 @@ import {
   updateSubmissionNote,
 } from '@/features/admin/services/intakeSubmissionService';
 import IntakeTreatmentCalendar from '@/features/admin/components/IntakeTreatmentCalendar';
+import { IntakeToday, IntakeWorkflowPanel } from '@/features/admin/components/IntakeWorkflowPanel';
+import {
+  addIntakeConversation, defaultPatientStatus, IntakeWorkflowError, loadIntakeWorkflows, patientStatuses,
+  stages, updatePatientWorkflow, updateRemoteVisit,
+  type IntakeWorkflowSnapshot, type PatientStage, type PatientStatus,
+} from '@/features/admin/services/intakeWorkflowService';
 import IntakeSubmissionDetail from '@/features/admin/components/IntakeSubmissionDetail';
 import { countryFlag, countryLabel } from '@/shared/data/countries';
 import type { IntakeSubmission, IntakeLang } from '@/features/intake/types';
@@ -130,7 +136,10 @@ function StatusBadge({ status }: { status: IntakeSubmission['status'] }) {
 
 export default function AdminIntakePage() {
   const navigate = useNavigate();
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [stageFilter, setStageFilter] = useState<PatientStage | 'all'>('all');
+  const [patientFilter, setPatientFilter] = useState<PatientStatus | 'all'>('all');
+  const [search, setSearch] = useState('');
   const [countryFilter, setCountryFilter] = useState<string>('all');
   const [subs, setSubs] = useState<IntakeSubmission[]>([]);
   const [loading, setLoading] = useState(true);
@@ -138,6 +147,12 @@ export default function AdminIntakePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showSurvey, setShowSurvey] = useState(false);
   const [calendarKey, setCalendarKey] = useState('');
+  const [keyInput, setKeyInput] = useState('');
+  const [snapshot, setSnapshot] = useState<IntakeWorkflowSnapshot | null>(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [workflowError, setWorkflowError] = useState('');
+  const [conversationName, setConversationName] = useState('');
+  const [addingConversation, setAddingConversation] = useState(false);
   const [memoTarget, setMemoTarget] = useState<IntakeSubmission | null>(null);
 
   // 전체를 한 번 fetch → 국가/상태는 클라에서 필터링(국가별 미처리 배지 계산 위해).
@@ -159,6 +174,30 @@ export default function AdminIntakePage() {
     load();
   }, []);
 
+  const refreshWorkflows = () => setRefreshVersion((version) => version + 1);
+
+  useEffect(() => {
+    if (!calendarKey) return;
+    const controller = new AbortController();
+    void loadIntakeWorkflows(calendarKey, controller.signal).then((data) => {
+      if (!controller.signal.aborted) {
+        setSnapshot(data);
+        setWorkflowError('');
+      }
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof IntakeWorkflowError && error.status === 401) {
+        setCalendarKey('');
+        setSnapshot(null);
+      }
+      setWorkflowError(error instanceof Error ? error.message : '환자 관리 정보를 불러오지 못했습니다.');
+    });
+    return () => controller.abort();
+  }, [calendarKey, refreshVersion]);
+
+  const workflowMap = new Map((calendarKey ? snapshot?.workflows ?? [] : []).map((record) => [record.submission_id, record]));
+  const visitMap = new Map((calendarKey ? snapshot?.visits ?? [] : []).map((visit) => [visit.submission_id, visit]));
+
   // 국가 목록 + 국가별 미처리(pending) 카운트
   const countries = [...new Set(subs.map((s) => s.country).filter((c): c is string => !!c))].sort();
   const pendingByCountry = subs.reduce<Record<string, number>>((acc, s) => {
@@ -169,9 +208,34 @@ export default function AdminIntakePage() {
 
   // 국가 → 상태 순으로 필터
   const byCountry = countryFilter === 'all' ? subs : subs.filter((s) => s.country === countryFilter);
-  const filtered = statusFilter === 'all' ? byCountry : byCountry.filter((s) => s.status === statusFilter);
+  const query = search.trim().toLowerCase();
+  const visibleSubmissions = byCountry.filter((s) => (
+    (statusFilter === 'all' || s.status === statusFilter)
+    && (!query || [s.name, s.name_en, s.phone].some((value) => value?.toLowerCase().includes(query)))
+    && (patientFilter === 'all' || (workflowMap.get(s.id)?.patient_status ?? defaultPatientStatus(s)) === patientFilter)
+  ));
+  const stageCounts = new Map<PatientStage, number>();
+  for (const sub of visibleSubmissions) {
+    const stage = workflowMap.get(sub.id)?.stage ?? 'survey';
+    if (sub.status !== 'rejected') stageCounts.set(stage, (stageCounts.get(stage) ?? 0) + 1);
+  }
+  const filtered = visibleSubmissions.filter((s) => stageFilter === 'all'
+    || (s.status !== 'rejected' && (workflowMap.get(s.id)?.stage ?? 'survey') === stageFilter));
 
   const selected = filtered.find((s) => s.id === selectedId) ?? null;
+  const selectedWorkflow = selected ? workflowMap.get(selected.id) : undefined;
+  const selectedVisit = selected ? visitMap.get(selected.id) : undefined;
+
+  function showPatient(id: string) {
+    setSelectedId(id);
+    setShowSurvey(false);
+    setStatusFilter('all');
+    setStageFilter('all');
+    setPatientFilter('all');
+    setCountryFilter('all');
+    setSearch('');
+    requestAnimationFrame(() => document.getElementById('intake-selected')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }
 
   const countryTabs = [
     { code: 'all', label: '전체', flag: '🌐' },
@@ -182,7 +246,7 @@ export default function AdminIntakePage() {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-bold text-gray-900">설문 접수함</h1>
+        <h1 className="text-xl font-bold text-gray-900">환자 접수 및 진료 관리</h1>
         {!loading && (
           <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
             {filtered.length}
@@ -191,6 +255,78 @@ export default function AdminIntakePage() {
         <div className="w-full sm:ml-auto sm:w-auto">
           <ShareLinkBar />
         </div>
+      </div>
+
+      {calendarKey && snapshot ? (
+        <IntakeToday tasks={snapshot.tasks} submissions={subs} onSelect={showPatient} onReload={refreshWorkflows} />
+      ) : (
+        <section id="today" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-bold text-slate-900">오늘 할 일</h2>
+          <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            setWorkflowError('');
+            if (calendarKey === keyInput.trim()) refreshWorkflows();
+            setCalendarKey(keyInput.trim());
+            setKeyInput('');
+          }}>
+            <label className="text-xs text-slate-600">환자 관리 접근 키
+              <input className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm" type="password"
+                autoComplete="off" value={keyInput} onChange={(event) => setKeyInput(event.target.value)} />
+            </label>
+            <button type="submit" disabled={!keyInput.trim()} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">열기</button>
+            {calendarKey && !workflowError && <span role="status" className="text-sm text-slate-500">불러오는 중…</span>}
+            {calendarKey && workflowError && <button type="button" onClick={refreshWorkflows} className="p-2 text-sm text-blue-700">다시 시도</button>}
+          </form>
+        </section>
+      )}
+      {workflowError && <p role="alert" className="text-sm text-red-700">{workflowError}</p>}
+
+      <div className="grid gap-2 sm:grid-cols-5" aria-label="환자 진행 단계">
+        {(Object.entries(stages) as [PatientStage, string][]).map(([stage, label]) => (
+          <button key={stage} type="button" aria-pressed={stageFilter === stage}
+            onClick={() => { setStageFilter(stageFilter === stage ? 'all' : stage); setStatusFilter('all'); }}
+            className={`rounded-xl border px-3 py-3 text-left ${stageFilter === stage ? 'border-blue-600 bg-blue-50 text-blue-900' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>
+            <span className="block text-sm font-semibold">{label}</span>
+            <span className="text-lg font-bold">{stageCounts.get(stage) ?? 0}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-slate-600">이름·연락처 검색
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+            className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+        </label>
+        <label className="text-xs text-slate-600">환자 상태
+          <select value={patientFilter} onChange={(e) => setPatientFilter(e.target.value as PatientStatus | 'all')}
+            className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+            <option value="all">전체 상태</option>
+            {Object.entries(patientStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        {calendarKey && snapshot && (
+          <form className="flex flex-wrap items-end gap-2 sm:ml-auto" onSubmit={async (event) => {
+            event.preventDefault();
+            setAddingConversation(true);
+            setWorkflowError('');
+            try {
+              const { id } = await addIntakeConversation(calendarKey, conversationName);
+              setConversationName('');
+              showPatient(id);
+              await load();
+              refreshWorkflows();
+            } catch (error) {
+              setWorkflowError(error instanceof Error ? error.message : '대화 기록을 추가하지 못했습니다.');
+            } finally {
+              setAddingConversation(false);
+            }
+          }}>
+            <label className="text-xs text-slate-600">환자 또는 보호자 이름
+              <input value={conversationName} maxLength={100} onChange={(e) => setConversationName(e.target.value)}
+                className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <button type="submit" disabled={!conversationName.trim() || addingConversation} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 disabled:opacity-50">새 대화 기록</button>
+          </form>
+        )}
       </div>
 
       {/* Country tabs (with pending badge) */}
@@ -234,7 +370,7 @@ export default function AdminIntakePage() {
           <button
             key={f.key}
             type="button"
-              onClick={() => { setStatusFilter(f.key); setShowSurvey(false); }}
+            onClick={() => { setStatusFilter(f.key); setStageFilter('all'); setShowSurvey(false); }}
             className={
               'rounded-full px-3 py-1 text-xs font-medium transition ' +
               (statusFilter === f.key
@@ -298,6 +434,7 @@ export default function AdminIntakePage() {
                         <span className="font-mono">{fmtDate(s.created_at)}</span>
                         <span>·</span>
                         <span>{s.uploads.length}개 첨부</span>
+                        {workflowMap.has(s.id) && <span className="font-medium text-blue-700">{patientStatuses[workflowMap.get(s.id)!.patient_status]}</span>}
                       </div>
                     </button>
                     {/* 메모 미리보기 — 클릭 시 편집 팝업 */}
@@ -325,13 +462,44 @@ export default function AdminIntakePage() {
         </div>
 
         {/* Detail */}
-        <div>
+        <div className="space-y-3 scroll-mt-4" id="intake-selected">
+          {selected && selected.status !== 'rejected' && calendarKey && snapshot && (
+            <IntakeWorkflowPanel
+              key={`${selected.id}:${selectedWorkflow?.updated_at ?? selected.status}`}
+              sub={selected}
+              workflow={selectedWorkflow}
+              visit={selectedVisit}
+              onWorkflow={async (stage, status) => {
+                const { workflow } = await updatePatientWorkflow(calendarKey, selected.id, stage, status, selectedWorkflow?.updated_at ?? null);
+                setSnapshot((current) => current && ({
+                  ...current,
+                  workflows: [...current.workflows.filter((row) => row.submission_id !== selected.id), workflow],
+                  visits: status === 'in_treatment' ? current.visits : current.visits.filter((row) => row.submission_id !== selected.id),
+                  tasks: status === 'in_treatment' ? current.tasks : current.tasks.filter((row) => row.submission_id !== selected.id),
+                }));
+                if (stageFilter !== 'all') setStageFilter(stage);
+                if (patientFilter !== 'all') setPatientFilter(status);
+                refreshWorkflows();
+              }}
+              onVisit={async (action, time) => {
+                const { visit } = await updateRemoteVisit(calendarKey, selected.id, action, selectedVisit, time);
+                setSnapshot((current) => {
+                  if (!current) return current;
+                  const visits = current.visits.filter((row) => row.submission_id !== selected.id);
+                  if (action !== 'complete' && action !== 'cancel') visits.push(visit);
+                  return { ...current, visits };
+                });
+                refreshWorkflows();
+              }}
+            />
+          )}
           {selected?.status === 'approved' && selected.child_id && !showSurvey ? (
             <IntakeTreatmentCalendar
               key={selected.child_id}
               childId={selected.child_id}
               name={selected.name || '환자'}
               accessKey={calendarKey}
+              visitAt={selectedVisit?.scheduled_at}
               onAccessKey={setCalendarKey}
               onSurvey={() => setShowSurvey(true)}
               onPatient={() => navigate(`/admin/patients/${selected.child_id}`)}
