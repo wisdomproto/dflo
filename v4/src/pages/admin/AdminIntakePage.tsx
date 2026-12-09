@@ -223,10 +223,6 @@ export default function AdminIntakePage() {
   const selectedWorkflow = selected ? workflowMap.get(selected.id) : undefined;
   const selectedVisit = selected ? visitMap.get(selected.id) : undefined;
 
-  function signInAgain() {
-    navigate('/admin/login', { state: { from: { pathname: '/admin/intake' }, requireStaffSession: true } });
-  }
-
   function showPatient(id: string) {
     setSelectedId(id);
     setShowSurvey(false);
@@ -260,7 +256,7 @@ export default function AdminIntakePage() {
           <h2 className="font-bold text-slate-900">오늘 할 일</h2>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {!staffSignedIn ? (
-              <button type="button" onClick={signInAgain} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white">관리자로 다시 로그인</button>
+              <span role="status" className="text-sm text-slate-500">서버에서 확인한 관리자 세션이 필요합니다.</span>
             ) : workflowError ? (
               <button type="button" onClick={refreshWorkflows} className="p-2 text-sm text-blue-700">다시 시도</button>
             ) : <span role="status" className="text-sm text-slate-500">불러오는 중…</span>}
@@ -478,7 +474,6 @@ export default function AdminIntakePage() {
               name={selected.name || '환자'}
               visitAt={selectedVisit?.scheduled_at}
               staffSignedIn={staffSignedIn}
-              onSignIn={signInAgain}
               onSurvey={() => setShowSurvey(true)}
               onPatient={() => navigate(`/admin/patients/${selected.child_id}`)}
             />

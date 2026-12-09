@@ -13,7 +13,6 @@ interface Props {
   name: string;
   staffSignedIn: boolean;
   visitAt?: string;
-  onSignIn: () => void;
   onSurvey: () => void;
   onPatient: () => void;
 }
@@ -23,7 +22,7 @@ interface NoteRow {
   note: string;
 }
 
-export default function IntakeTreatmentCalendar({ childId, name, staffSignedIn, visitAt, onSignIn, onSurvey, onPatient }: Props) {
+export default function IntakeTreatmentCalendar({ childId, name, staffSignedIn, visitAt, onSurvey, onPatient }: Props) {
   const today = clinicDateFormatter.format(new Date());
   const visitDate = visitAt ? clinicDateFormatter.format(new Date(visitAt)) : '';
   const [month, setMonth] = useState(() => today.slice(0, 7));
@@ -166,7 +165,7 @@ export default function IntakeTreatmentCalendar({ childId, name, staffSignedIn, 
       </div>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {!staffSignedIn ? (
-        <button type="button" className={outlineButton} onClick={onSignIn}>관리자로 다시 로그인</button>
+        <p role="status" className="text-sm text-slate-500">서버 메모를 열 수 있는 관리자 세션을 확인하지 못했습니다.</p>
       ) : loading ? (
         <p role="status" className="text-sm text-slate-500">메모를 불러오는 중…</p>
       ) : loadedMonth !== month ? (
