@@ -1,3 +1,4 @@
+import { supabase } from '@/shared/lib/supabase';
 import type { IntakeSubmission } from '@/features/intake/types';
 
 export const stages = {
@@ -76,11 +77,17 @@ export class IntakeWorkflowError extends Error {
   }
 }
 
-async function request<T>(key: string, path: string, method = 'GET', payload?: unknown, signal?: AbortSignal): Promise<T> {
+export async function intakeStaffAuthorization(): Promise<string> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new IntakeWorkflowError('관리자로 다시 로그인해 주세요.', 401);
+  return `Bearer ${session.access_token}`;
+}
+
+async function request<T>(path: string, method = 'GET', payload?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(api + path, {
     method, signal,
     headers: {
-      Authorization: `Bearer ${key}`,
+      Authorization: await intakeStaffAuthorization(),
       ...(payload == null ? {} : { 'Content-Type': 'application/json' }),
     },
     body: payload == null ? undefined : JSON.stringify(payload),
@@ -90,21 +97,21 @@ async function request<T>(key: string, path: string, method = 'GET', payload?: u
   return body as T;
 }
 
-export const loadIntakeWorkflows = (key: string, signal?: AbortSignal) =>
-  request<IntakeWorkflowSnapshot>(key, '', 'GET', undefined, signal);
+export const loadIntakeWorkflows = (signal?: AbortSignal) =>
+  request<IntakeWorkflowSnapshot>('', 'GET', undefined, signal);
 
-export const addIntakeConversation = (key: string, name: string) => request<{ id: string }>(key, '/conversations', 'POST', { name });
+export const addIntakeConversation = (name: string) => request<{ id: string }>('/conversations', 'POST', { name });
 
-export const loadConversationSummary = (key: string, id: string, signal?: AbortSignal) =>
-  request<{ record: ConversationSummary | null }>(key, `/${id}/conversation-summary`, 'GET', undefined, signal);
+export const loadConversationSummary = (id: string, signal?: AbortSignal) =>
+  request<{ record: ConversationSummary | null }>(`/${id}/conversation-summary`, 'GET', undefined, signal);
 
-export const saveConversationSummary = (key: string, id: string, summary: string, updatedAt: string | null) =>
-  request<{ record: ConversationSummary }>(key, `/${id}/conversation-summary`, 'PUT', { summary, updatedAt });
+export const saveConversationSummary = (id: string, summary: string, updatedAt: string | null) =>
+  request<{ record: ConversationSummary }>(`/${id}/conversation-summary`, 'PUT', { summary, updatedAt });
 
-export const updatePatientWorkflow = (key: string, id: string, stage: PatientStage, status: PatientStatus, updatedAt: string | null) =>
-  request<{ workflow: PatientWorkflow }>(key, `/${id}`, 'PUT', { stage, status, updatedAt });
+export const updatePatientWorkflow = (id: string, stage: PatientStage, status: PatientStatus, updatedAt: string | null) =>
+  request<{ workflow: PatientWorkflow }>(`/${id}`, 'PUT', { stage, status, updatedAt });
 
-export const updateRemoteVisit = (key: string, id: string, action: VisitAction, current?: RemoteVisit, scheduledAt?: string) =>
-  request<{ visit: RemoteVisit }>(key, `/${id}/remote-visit`, 'PUT', {
+export const updateRemoteVisit = (id: string, action: VisitAction, current?: RemoteVisit, scheduledAt?: string) =>
+  request<{ visit: RemoteVisit }>(`/${id}/remote-visit`, 'PUT', {
     action, scheduledAt, visitId: current?.id ?? null, updatedAt: current?.updated_at ?? null,
   });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAuthStore } from '@/stores/authStore';
 import { useNavigate } from 'react-router-dom';
 import {
   fetchSubmissions,
@@ -147,9 +148,8 @@ export default function AdminIntakePage() {
   const [loadError, setLoadError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showSurvey, setShowSurvey] = useState(false);
-  const [calendarKey, setCalendarKey] = useState('');
+  const staffSignedIn = useAuthStore((state) => Boolean(state.session?.access_token));
   const [conversationDrafts, setConversationDrafts] = useState<ConversationDrafts>({});
-  const [keyInput, setKeyInput] = useState('');
   const [snapshot, setSnapshot] = useState<IntakeWorkflowSnapshot | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [workflowError, setWorkflowError] = useState('');
@@ -179,9 +179,9 @@ export default function AdminIntakePage() {
   const refreshWorkflows = () => setRefreshVersion((version) => version + 1);
 
   useEffect(() => {
-    if (!calendarKey) return;
+    if (!staffSignedIn) return;
     const controller = new AbortController();
-    void loadIntakeWorkflows(calendarKey, controller.signal).then((data) => {
+    void loadIntakeWorkflows(controller.signal).then((data) => {
       if (!controller.signal.aborted) {
         setSnapshot(data);
         setWorkflowError('');
@@ -189,16 +189,15 @@ export default function AdminIntakePage() {
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof IntakeWorkflowError && error.status === 401) {
-        setCalendarKey('');
         setSnapshot(null);
       }
       setWorkflowError(error instanceof Error ? error.message : '환자 관리 정보를 불러오지 못했습니다.');
     });
     return () => controller.abort();
-  }, [calendarKey, refreshVersion]);
+  }, [staffSignedIn, refreshVersion]);
 
-  const workflowMap = new Map((calendarKey ? snapshot?.workflows ?? [] : []).map((record) => [record.submission_id, record]));
-  const visitMap = new Map((calendarKey ? snapshot?.visits ?? [] : []).map((visit) => [visit.submission_id, visit]));
+  const workflowMap = new Map((staffSignedIn ? snapshot?.workflows ?? [] : []).map((record) => [record.submission_id, record]));
+  const visitMap = new Map((staffSignedIn ? snapshot?.visits ?? [] : []).map((visit) => [visit.submission_id, visit]));
 
   const countryOptions = [...new Set(subs.map((s) => s.country).filter((code): code is string => !!code))]
     .map((code) => ({ code, label: countryLabel(code) || code }))
@@ -223,6 +222,10 @@ export default function AdminIntakePage() {
   const selected = filtered.find((s) => s.id === selectedId) ?? null;
   const selectedWorkflow = selected ? workflowMap.get(selected.id) : undefined;
   const selectedVisit = selected ? visitMap.get(selected.id) : undefined;
+
+  function signInAgain() {
+    navigate('/admin/login', { state: { from: { pathname: '/admin/intake' }, requireStaffSession: true } });
+  }
 
   function showPatient(id: string) {
     setSelectedId(id);
@@ -250,26 +253,18 @@ export default function AdminIntakePage() {
         </div>
       </div>
 
-      {calendarKey && snapshot ? (
+      {staffSignedIn && snapshot ? (
         <IntakeToday tasks={snapshot.tasks} submissions={subs} onSelect={showPatient} onReload={refreshWorkflows} />
       ) : (
         <section id="today" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="font-bold text-slate-900">오늘 할 일</h2>
-          <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(event) => {
-            event.preventDefault();
-            setWorkflowError('');
-            if (calendarKey === keyInput.trim()) refreshWorkflows();
-            setCalendarKey(keyInput.trim());
-            setKeyInput('');
-          }}>
-            <label className="text-xs text-slate-600">환자 관리 접근 키
-              <input className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm" type="password"
-                autoComplete="off" value={keyInput} onChange={(event) => setKeyInput(event.target.value)} />
-            </label>
-            <button type="submit" disabled={!keyInput.trim()} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">열기</button>
-            {calendarKey && !workflowError && <span role="status" className="text-sm text-slate-500">불러오는 중…</span>}
-            {calendarKey && workflowError && <button type="button" onClick={refreshWorkflows} className="p-2 text-sm text-blue-700">다시 시도</button>}
-          </form>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {!staffSignedIn ? (
+              <button type="button" onClick={signInAgain} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white">관리자로 다시 로그인</button>
+            ) : workflowError ? (
+              <button type="button" onClick={refreshWorkflows} className="p-2 text-sm text-blue-700">다시 시도</button>
+            ) : <span role="status" className="text-sm text-slate-500">불러오는 중…</span>}
+          </div>
         </section>
       )}
       {workflowError && <p role="alert" className="text-sm text-red-700">{workflowError}</p>}
@@ -303,13 +298,13 @@ export default function AdminIntakePage() {
             {Object.entries(patientStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
-        {calendarKey && snapshot && (
+        {staffSignedIn && snapshot && (
           <form className="flex flex-wrap items-end gap-2 sm:ml-auto" onSubmit={async (event) => {
             event.preventDefault();
             setAddingConversation(true);
             setWorkflowError('');
             try {
-              const { id } = await addIntakeConversation(calendarKey, conversationName);
+              const { id } = await addIntakeConversation(conversationName);
               setConversationName('');
               showPatient(id);
               await load();
@@ -428,11 +423,10 @@ export default function AdminIntakePage() {
 
         {/* Detail */}
         <div className="space-y-3 scroll-mt-4" id="intake-selected">
-          {selected && calendarKey && snapshot && (
+          {selected && staffSignedIn && snapshot && (
             <IntakeConversationSummary
               key={selected.id}
               id={selected.id}
-              accessKey={calendarKey}
               draft={conversationDrafts[selected.id]}
               onImport={async (event) => {
                 try {
@@ -447,14 +441,14 @@ export default function AdminIntakePage() {
               }}
             />
           )}
-          {selected && selected.status !== 'rejected' && calendarKey && snapshot && (
+          {selected && selected.status !== 'rejected' && staffSignedIn && snapshot && (
             <IntakeWorkflowPanel
               key={`${selected.id}:${selectedWorkflow?.updated_at ?? selected.status}`}
               sub={selected}
               workflow={selectedWorkflow}
               visit={selectedVisit}
               onWorkflow={async (stage, status) => {
-                const { workflow } = await updatePatientWorkflow(calendarKey, selected.id, stage, status, selectedWorkflow?.updated_at ?? null);
+                const { workflow } = await updatePatientWorkflow(selected.id, stage, status, selectedWorkflow?.updated_at ?? null);
                 setSnapshot((current) => current && ({
                   ...current,
                   workflows: [...current.workflows.filter((row) => row.submission_id !== selected.id), workflow],
@@ -466,7 +460,7 @@ export default function AdminIntakePage() {
                 refreshWorkflows();
               }}
               onVisit={async (action, time) => {
-                const { visit } = await updateRemoteVisit(calendarKey, selected.id, action, selectedVisit, time);
+                const { visit } = await updateRemoteVisit(selected.id, action, selectedVisit, time);
                 setSnapshot((current) => {
                   if (!current) return current;
                   const visits = current.visits.filter((row) => row.submission_id !== selected.id);
@@ -482,9 +476,9 @@ export default function AdminIntakePage() {
               key={selected.child_id}
               childId={selected.child_id}
               name={selected.name || '환자'}
-              accessKey={calendarKey}
               visitAt={selectedVisit?.scheduled_at}
-              onAccessKey={setCalendarKey}
+              staffSignedIn={staffSignedIn}
+              onSignIn={signInAgain}
               onSurvey={() => setShowSurvey(true)}
               onPatient={() => navigate(`/admin/patients/${selected.child_id}`)}
             />

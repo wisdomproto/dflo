@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { intakeStaffAuthorization } from '../services/intakeWorkflowService';
 
 const API_URL = (import.meta.env.VITE_AI_SERVER_URL || 'http://localhost:4000').replace(/\/$/, '');
 const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
@@ -10,9 +11,9 @@ const primaryButton = 'rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold te
 interface Props {
   childId: string;
   name: string;
-  accessKey: string;
+  staffSignedIn: boolean;
   visitAt?: string;
-  onAccessKey: (key: string) => void;
+  onSignIn: () => void;
   onSurvey: () => void;
   onPatient: () => void;
 }
@@ -22,7 +23,7 @@ interface NoteRow {
   note: string;
 }
 
-export default function IntakeTreatmentCalendar({ childId, name, accessKey, visitAt, onAccessKey, onSurvey, onPatient }: Props) {
+export default function IntakeTreatmentCalendar({ childId, name, staffSignedIn, visitAt, onSignIn, onSurvey, onPatient }: Props) {
   const today = clinicDateFormatter.format(new Date());
   const visitDate = visitAt ? clinicDateFormatter.format(new Date(visitAt)) : '';
   const [month, setMonth] = useState(() => today.slice(0, 7));
@@ -30,8 +31,7 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draft = drafts[date];
-  const [keyInput, setKeyInput] = useState('');
-  const [loading, setLoading] = useState(!!accessKey);
+  const [loading, setLoading] = useState(staffSignedIn);
   const [loadedMonth, setLoadedMonth] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -45,17 +45,16 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
   const dayCount = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
 
   useEffect(() => {
-    if (!accessKey) return;
+    if (!staffSignedIn) return;
     const controller = new AbortController();
     const loadNotes = async () => {
       try {
         const response = await fetch(`${endpoint}?month=${month}`, {
-          headers: { Authorization: `Bearer ${accessKey}` },
+          headers: { Authorization: await intakeStaffAuthorization() },
           signal: controller.signal,
         });
         const result = await response.json().catch(() => null);
         if (controller.signal.aborted) return;
-        if (response.status === 401) onAccessKey('');
         if (!response.ok || !Array.isArray(result?.notes)) {
           throw new Error(result?.error || '달력 메모를 불러오지 못했습니다.');
         }
@@ -69,7 +68,7 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
     };
     void loadNotes();
     return () => controller.abort();
-  }, [accessKey, endpoint, month, onAccessKey, loadAttempt]);
+  }, [staffSignedIn, endpoint, month, loadAttempt]);
 
   const selectDate = (nextDate: string, focus = true) => {
     const nextMonth = nextDate.slice(0, 7);
@@ -78,7 +77,7 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
       setNotes({});
       setLoadedMonth('');
       setError('');
-      setLoading(!!accessKey);
+      setLoading(staffSignedIn);
     }
     setDate(nextDate);
     setSaved(false);
@@ -90,15 +89,6 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
     selectDate(`${nextMonth}-01`, false);
   };
 
-  const unlock = (event: FormEvent) => {
-    event.preventDefault();
-    if (!keyInput.trim()) return;
-    setError('');
-    setLoading(true);
-    onAccessKey(keyInput.trim());
-    setKeyInput('');
-  };
-
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (saving || loadedMonth !== month) return;
@@ -108,7 +98,7 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
     try {
       const response = await fetch(`${endpoint}/${date}`, {
         method: 'PUT',
-        headers: { Authorization: `Bearer ${accessKey}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: await intakeStaffAuthorization(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: draft ?? notes[date] ?? '' }),
       });
       const result = await response.json().catch(() => null);
@@ -116,7 +106,6 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
         setNotes({});
         setDrafts({});
         setLoadedMonth('');
-        onAccessKey('');
       }
       if (!response.ok || typeof result?.note !== 'string') {
         throw new Error(result?.error || '달력 메모를 저장하지 못했습니다.');
@@ -176,15 +165,8 @@ export default function IntakeTreatmentCalendar({ childId, name, accessKey, visi
         })}
       </div>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      {!accessKey ? (
-        <form onSubmit={unlock} className="space-y-2 border-t border-slate-100 pt-3">
-          <label htmlFor="intake-calendar-key" className="block text-sm font-medium text-slate-700">캘린더 메모 접근 키</label>
-          <div className="flex gap-2">
-            <input id="intake-calendar-key" type="password" autoComplete="off" value={keyInput}
-              onChange={(event) => setKeyInput(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3" />
-            <button type="submit" className={primaryButton} disabled={!keyInput.trim()}>열기</button>
-          </div>
-        </form>
+      {!staffSignedIn ? (
+        <button type="button" className={outlineButton} onClick={onSignIn}>관리자로 다시 로그인</button>
       ) : loading ? (
         <p role="status" className="text-sm text-slate-500">메모를 불러오는 중…</p>
       ) : loadedMonth !== month ? (

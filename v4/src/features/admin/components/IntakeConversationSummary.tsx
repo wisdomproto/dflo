@@ -24,10 +24,9 @@ export async function readConversationDrafts(event: ChangeEvent<HTMLInputElement
 const smallButton = 'rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 
 export default function IntakeConversationSummary({
-  id, accessKey, draft, onImport,
+  id, draft, onImport,
 }: {
   id: string;
-  accessKey: string;
   draft?: string;
   onImport: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
 }) {
@@ -41,7 +40,7 @@ export default function IntakeConversationSummary({
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadConversationSummary(accessKey, id, controller.signal).then(({ record: data }) => {
+    void loadConversationSummary(id, controller.signal).then(({ record: data }) => {
       if (controller.signal.aborted) return;
       setRecord(data);
       setRefreshing(false);
@@ -51,7 +50,7 @@ export default function IntakeConversationSummary({
       setError(cause instanceof Error ? cause.message : '요약을 불러오지 못했습니다.');
     });
     return () => controller.abort();
-  }, [accessKey, id, retry]);
+  }, [id, retry]);
 
   const saved = record?.summary || '';
   const value = text ?? saved;
@@ -79,7 +78,7 @@ export default function IntakeConversationSummary({
           setFeedback('');
           setError('');
           try {
-            const result = await saveConversationSummary(accessKey, id, value, record?.updated_at ?? null);
+            const result = await saveConversationSummary(id, value, record?.updated_at ?? null);
             setRecord(result.record);
             setText(null);
             setFeedback('저장했습니다.');

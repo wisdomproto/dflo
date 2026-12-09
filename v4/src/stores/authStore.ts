@@ -12,7 +12,7 @@ import { logger } from '@/shared/lib/logger';
 //     children 테이블의 chart_number + password 매칭.
 //     로그인 후 그 자녀(selectedChildId)만 활성화된다.
 // - signInAdmin(email, password)
-//     users 테이블의 email + password 평문 매칭. role 가 admin/doctor 여야 통과.
+//     환자 관리 기능은 Supabase Auth로 인증된 직원 계정을 사용한다.
 //
 // 두 모드 모두 user(부모/관리자) 객체를 동일한 user state 에 저장한다.
 // 환자 모드에서는 selectedChildId 가 함께 저장된다.
@@ -29,7 +29,8 @@ interface AuthState {
 interface AuthActions {
   initialize: () => Promise<void>;
   signInPatient: (chartNumber: string, password: string) => Promise<Child>;
-  signInAdmin: (email: string, password: string) => Promise<void>;
+  signInAdmin: (email: string, password: string, requireStaffSession?: boolean) => Promise<void>;
+  activateStaffSession: (tokenHash: string) => Promise<void>;
   signOut: () => Promise<void>;
   isAdmin: () => boolean;
 }
@@ -54,6 +55,24 @@ function loadStoredChildId(): string | null {
   } catch {
     return null;
   }
+}
+
+function staffProfile(session: Session): User | null {
+  const { user } = session;
+  const { clinic_staff_role, clinic_staff_profile_id, clinic_staff_name } = user.app_metadata;
+  if (!user.email || !user.email_confirmed_at || (clinic_staff_role !== 'admin' && clinic_staff_role !== 'doctor')
+    || typeof clinic_staff_profile_id !== 'string') return null;
+
+  return {
+    id: clinic_staff_profile_id,
+    auth_id: user.id,
+    email: user.email,
+    name: typeof clinic_staff_name === 'string' ? clinic_staff_name : user.email,
+    role: clinic_staff_role,
+    created_at: user.created_at,
+    updated_at: user.updated_at || user.created_at,
+    is_active: true,
+  };
 }
 
 export const useAuthStore = create<AuthStore>((set, get) => ({
@@ -83,7 +102,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         return;
       }
 
-      // 2) Supabase Auth 세션 확인 (admin SSO 가 추가될 경우 대비)
+      // 2) Supabase Auth 직원 세션 복원
       const { data: sessionData, error: sessionError } =
         await supabase.auth.getSession();
 
@@ -94,37 +113,8 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       }
 
       const session = sessionData.session;
-
-      if (session) {
-        const { data: profile } = await supabase
-          .from('users')
-          .select('*')
-          .eq('email', session.user.email)
-          .single();
-        set({
-          session,
-          user: profile as User | null,
-          isLoading: false,
-          isInitialized: true,
-        });
-      } else {
-        set({ session: null, user: null, isLoading: false, isInitialized: true });
-      }
-
-      supabase.auth.onAuthStateChange(async (event, newSession) => {
-        logger.info('Auth state changed:', event);
-
-        if (newSession) {
-          const { data: profile } = await supabase
-            .from('users')
-            .select('*')
-            .eq('email', newSession.user.email)
-            .single();
-          set({ session: newSession, user: profile as User | null });
-        } else {
-          set({ session: null, user: null, selectedChildId: null });
-        }
-      });
+      const profile = session ? staffProfile(session) : null;
+      set({ session: profile ? session : null, user: profile, isLoading: false, isInitialized: true });
     } catch (err) {
       logger.error('Auth initialization error:', err);
       set({ isLoading: false, isInitialized: true });
@@ -165,6 +155,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
 
     const profile = parent as User;
+    if (get().session?.access_token) await supabase.auth.signOut({ scope: 'local' });
 
     // 3) 로컬스토리지 저장
     localStorage.setItem(STORED_USER_KEY, JSON.stringify(profile));
@@ -186,14 +177,38 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     return childRow;
   },
 
-  signInAdmin: async (email: string, password: string) => {
+  signInAdmin: async (email: string, password: string, requireStaffSession = false) => {
     set({ isLoading: true });
 
+    const { data, error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (data.session) {
+      const profile = staffProfile(data.session);
+      if (profile) {
+        localStorage.removeItem(STORED_USER_KEY);
+        localStorage.removeItem(STORED_CHILD_ID_KEY);
+        set({ user: profile, session: data.session, selectedChildId: null, isLoading: false });
+        return;
+      }
+      await supabase.auth.signOut({ scope: 'local' });
+      set({ isLoading: false });
+      throw new Error('관리자 권한이 없는 계정입니다.');
+    }
+    if (authError && authError.code !== 'invalid_credentials') {
+      set({ isLoading: false });
+      throw new Error(authError.code === 'email_not_confirmed' ? '계정 이메일을 먼저 확인해 주세요.' : '관리자 로그인 서버에 연결하지 못했습니다.');
+    }
+    if (requireStaffSession) {
+      set({ isLoading: false });
+      throw new Error('환자 관리용으로 등록된 관리자 계정의 이메일과 비밀번호를 확인해 주세요.');
+    }
+
+    // Legacy staff sign-in still opens existing tools while accounts migrate.
     const { data: user, error } = await supabase
       .from('users')
-      .select('*')
-      .eq('email', email)
+      .select('id,email,name,role,is_active,created_at,updated_at')
+      .eq('email', email.trim())
       .eq('password', password)
+      .eq('is_active', true)
       .single();
 
     if (error || !user) {
@@ -221,6 +236,19 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       session: { user: { id: profile.id } } as Session,
       isLoading: false,
     });
+  },
+
+  activateStaffSession: async (tokenHash: string) => {
+    const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' });
+    if (error || !data.session) throw new Error('관리자 연결 링크가 만료됐거나 이미 사용됐습니다.');
+    const profile = staffProfile(data.session);
+    if (!profile) {
+      await supabase.auth.signOut({ scope: 'local' });
+      throw new Error('환자 관리 권한이 없는 계정입니다.');
+    }
+    localStorage.removeItem(STORED_USER_KEY);
+    localStorage.removeItem(STORED_CHILD_ID_KEY);
+    set({ user: profile, session: data.session, selectedChildId: null, isLoading: false, isInitialized: true });
   },
 
   signOut: async () => {

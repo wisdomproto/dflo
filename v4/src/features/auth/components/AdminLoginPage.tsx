@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
@@ -17,10 +17,25 @@ export function AdminLoginPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const signInAdmin = useAuthStore((s) => s.signInAdmin);
+  const activateStaffSession = useAuthStore((s) => s.activateStaffSession);
   const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
+  const state = location.state as { from?: { pathname?: string }; requireStaffSession?: boolean } | null;
+  const from = state?.from?.pathname;
+
+  useEffect(() => {
+    const tokenHash = new URLSearchParams(window.location.hash.slice(1)).get('staff_link');
+    if (!tokenHash) return;
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    setIsSubmitting(true);
+    void activateStaffSession(tokenHash)
+      .then(() => navigate('/admin/intake', { replace: true }))
+      .catch((error: unknown) => {
+        setErrorMsg(error instanceof Error ? error.message : '관리자 계정을 연결하지 못했습니다.');
+        setIsSubmitting(false);
+      });
+  }, [activateStaffSession, navigate]);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -34,7 +49,7 @@ export function AdminLoginPage() {
     setIsSubmitting(true);
 
     try {
-      await signInAdmin(email, password);
+      await signInAdmin(email, password, state?.requireStaffSession);
       navigate(from && from.startsWith('/admin') ? from : '/admin', { replace: true });
     } catch (err) {
       const message =

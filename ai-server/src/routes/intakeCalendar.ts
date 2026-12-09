@@ -1,15 +1,10 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { Router, type RequestHandler } from 'express';
 import rateLimit from 'express-rate-limit';
 
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, INTAKE_CALENDAR_ACCESS_KEY } = process.env;
+const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 export const intakeStaffDb = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
-  : null;
-const keyHash = (value: string) => createHash('sha256').update(value).digest();
-const accessHash = INTAKE_CALENDAR_ACCESS_KEY && INTAKE_CALENDAR_ACCESS_KEY.length >= 24
-  ? keyHash(INTAKE_CALENDAR_ACCESS_KEY)
   : null;
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const datePattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -22,20 +17,30 @@ const limitStaffFailures = rateLimit({
   skipSuccessfulRequests: true,
   message: { error: '잠시 후 다시 시도해 주세요.' },
 });
-const requireStaffKey: RequestHandler = (req, res, next) => {
+const requireStaffSession: RequestHandler = async (req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  if (!intakeStaffDb || !accessHash) {
-    res.status(503).json({ error: '환자 관리 접근 키 설정이 필요합니다.' });
+  if (!intakeStaffDb) {
+    res.status(503).json({ error: '환자 관리 서버에 연결하지 못했습니다.' });
     return;
   }
   const authorization = req.get('Authorization') ?? '';
-  if (!authorization.startsWith('Bearer ') || !timingSafeEqual(keyHash(authorization.slice(7)), accessHash)) {
-    res.status(401).json({ error: '환자 관리 접근 키를 확인해 주세요.' });
+  if (!authorization.startsWith('Bearer ') || !authorization.slice(7)) {
+    res.status(401).json({ error: '관리자로 다시 로그인해 주세요.' });
+    return;
+  }
+  const { data: { user }, error } = await intakeStaffDb.auth.getUser(authorization.slice(7));
+  if (error || !user || !user.email_confirmed_at) {
+    res.status(401).json({ error: '관리자로 다시 로그인해 주세요.' });
+    return;
+  }
+  const role = user.app_metadata.clinic_staff_role;
+  if (role !== 'admin' && role !== 'doctor') {
+    res.status(403).json({ error: '환자 관리 권한이 없는 계정입니다.' });
     return;
   }
   next();
 };
-export const intakeStaffAccess = [limitStaffFailures, requireStaffKey];
+export const intakeStaffAccess = [limitStaffFailures, requireStaffSession];
 intakeCalendarRouter.use(...intakeStaffAccess);
 
 intakeCalendarRouter.get('/:childId', async (req, res) => {
