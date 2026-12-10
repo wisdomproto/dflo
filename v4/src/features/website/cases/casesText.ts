@@ -1,13 +1,25 @@
-// 환자용 치료사례 페이지 문구 — 한국어/영어. 기본은 영어(해외 문의 유입이 주 타깃).
-// 스토리 본문은 DB snapshot(story.en) 에서 오고, 여기엔 UI 문구·태그·가명 로마자만 둔다.
-export type CaseLang = 'en' | 'ko';
+import { translatedCaseStrings } from './caseLocaleStrings';
+
+type TranslatedLang = keyof typeof translatedCaseStrings;
+export type CaseLang = 'en' | 'ko' | TranslatedLang;
 
 export const CASE_LANGS: { id: CaseLang; label: string }[] = [
   { id: 'en', label: 'English' },
   { id: 'ko', label: '한국어' },
+  { id: 'th', label: 'ไทย' },
+  { id: 'vi', label: 'Tiếng Việt' },
+  { id: 'zh-hans', label: '简体中文' },
+  { id: 'zh-hant', label: '繁體中文' },
+  { id: 'ar', label: 'العربية' },
+  { id: 'ja', label: '日本語' },
+  { id: 'es', label: 'Español' },
+  { id: 'id', label: 'Bahasa Indonesia' },
 ];
 
-export const TEXT = {
+export const isCaseLang = (value: string | null | undefined): value is CaseLang =>
+  CASE_LANGS.some(({ id }) => id === value);
+
+const baseText = {
   ko: {
     docTitle: '치료 사례 · 187 성장클리닉',
     gateTitle: '치료 사례 보기',
@@ -115,6 +127,57 @@ export const TEXT = {
   },
 } as const;
 
+type CaseText = {
+  [K in keyof typeof baseText.en]: (typeof baseText.en)[K] extends string ? string
+    : K extends 'gateDesc' ? readonly [string, string]
+      : K extends 'disclaimer' ? readonly string[]
+      : K extends 'chart' ? { pahLine: string; desiredLine: string; trendY: string; noBoneAge: string; tooltip: (h: number, age: number) => string }
+        : (typeof baseText.en)[K];
+};
+
+function buildCaseText(lang: TranslatedLang): CaseText {
+  const [
+    gateTitle, gateIntro, gateInstruction, gatePlaceholder, gateSubmit, gateChecking, gateWrong, gateFail,
+    heroTitle, heroDescription, all, boy, girl, duration, afterFollowup, actualHeight, predictedHeight,
+    father, mother, mph, desired, doctorNote, openDetail, closeDetail, tabGrowth, tabTrend,
+    growthCaption, trendCaption, axisAge, axisBone, axisGap, tableTitle, xrayUnit, colHeight, followup,
+    disclaimerResults, disclaimerPrediction, disclaimerSharing, pahLine, desiredLine, trendY, noBoneAge,
+  ] = translatedCaseStrings[lang];
+  const number = new Intl.NumberFormat(lang);
+  return {
+    docTitle: `${gateTitle} · 187 Growth Clinic`, gateTitle, gateDesc: [gateIntro, gateInstruction],
+    gatePlaceholder, gateSubmit, gateChecking, gateWrong, gateFail, kicker: '187 GROWUP', heroTitle,
+    heroDesc: (n) => `${number.format(n)} ${heroDescription}`,
+    all, boy, girl, duration, afterFollowup, actualHeight, predictedHeight, father, mother, mph, desired,
+    doctorNote, openDetail, closeDetail, tabGrowth, tabTrend, growthCaption, trendCaption,
+    axisAge, axisBone, axisGap, tableTitle, tableCount: (n) => `(${number.format(n)} ${xrayUnit})`,
+    colHeight, followup, disclaimer: [disclaimerResults, disclaimerPrediction, disclaimerSharing],
+    chart: { pahLine, desiredLine, trendY, noBoneAge, tooltip: (h, age) => `${number.format(h)} cm · ${axisAge} ${number.format(age)}` },
+  };
+}
+
+export const TEXT: Record<CaseLang, CaseText> = {
+  ...baseText,
+  th: buildCaseText('th'),
+  vi: buildCaseText('vi'),
+  'zh-hans': buildCaseText('zh-hans'),
+  'zh-hant': buildCaseText('zh-hant'),
+  ar: buildCaseText('ar'),
+  ja: buildCaseText('ja'),
+  es: buildCaseText('es'),
+  id: buildCaseText('id'),
+};
+
+export function caseLanguageControls(lang: CaseLang) {
+  const labels = lang === 'en'
+    ? ['Language', 'View original', 'Translate note in browser', 'Translating…', 'This browser could not translate the note.', 'Machine translation']
+    : lang === 'ko'
+      ? ['언어', '원문 보기', '브라우저에서 노트 번역', '번역 중…', '이 브라우저에서는 노트를 번역할 수 없습니다.', '자동 번역']
+      : translatedCaseStrings[lang].slice(42);
+  const [language, original, translate, translating, unavailable, automatic] = labels;
+  return { language, original, translate, translating, unavailable, automatic };
+}
+
 // 고민 태그 — gen 이 만드는 한국어 라벨 → 영어. 미등록 태그는 한국어 그대로 노출(누락이 눈에 보이게).
 const TAG_EN: Record<string, string> = {
   성조숙: 'Early puberty',
@@ -124,7 +187,22 @@ const TAG_EN: Record<string, string> = {
   '늦은 시작': 'Late start',
   성장지연: 'Delayed growth',
 };
-export const tagText = (tag: string, lang: CaseLang) => (lang === 'ko' ? tag : (TAG_EN[tag] ?? tag));
+const translatedTags: Record<TranslatedLang, readonly string[]> = {
+  th: ['เข้าสู่วัยรุ่นเร็ว', 'ตรวจภูมิแพ้อาหาร', 'มีภาวะอ้วน', 'ส่วนสูงตามพันธุกรรมต่ำ', 'เริ่มรักษาช้า', 'โตช้า'],
+  vi: ['Dậy thì sớm', 'Xét nghiệm dị ứng thức ăn', 'Kèm béo phì', 'Tiềm năng chiều cao di truyền thấp', 'Bắt đầu muộn', 'Chậm tăng trưởng'],
+  ja: ['思春期早発', '食物アレルギー検査', '肥満を伴う', '遺伝的な身長の目安が低い', '治療開始が遅い', '成長の遅れ'],
+  ar: ['البلوغ المبكر', 'فحص حساسية الطعام', 'مع السمنة', 'طول وراثي متوقع منخفض', 'بدء متأخر', 'تأخر النمو'],
+  es: ['Pubertad precoz', 'Pruebas de alergia alimentaria', 'Con obesidad', 'Estatura genética estimada baja', 'Inicio tardío', 'Retraso del crecimiento'],
+  id: ['Pubertas dini', 'Tes alergi makanan', 'Dengan obesitas', 'Perkiraan tinggi genetik rendah', 'Mulai terlambat', 'Pertumbuhan terlambat'],
+  'zh-hans': ['性早熟', '食物过敏检测', '伴有肥胖', '遗传身高偏低', '开始治疗较晚', '生长迟缓'],
+  'zh-hant': ['性早熟', '食物過敏檢測', '伴有肥胖', '遺傳身高偏低', '開始治療較晚', '生長遲緩'],
+};
+const tagKeys = Object.keys(TAG_EN);
+export const tagText = (tag: string, lang: CaseLang) => {
+  if (lang === 'ko') return tag;
+  if (lang === 'en') return TAG_EN[tag] ?? tag;
+  return translatedTags[lang][tagKeys.indexOf(tag)] ?? tag;
+};
 
 // 가명 로마자 — gen 의 BOY_POOL/GIRL_POOL 과 1:1. 미등록이면 한글 그대로.
 const NAME_EN: Record<string, string> = {
@@ -144,7 +222,16 @@ const NAME_EN: Record<string, string> = {
 export const nameText = (name: string, lang: CaseLang) => (lang === 'ko' ? name : (NAME_EN[name] ?? name));
 
 // 나이·기간 표기. 영어는 "11y 6m" 처럼 짧게(회차 스트립이 칸당 64px 라 길면 접힌다).
+function localizedMonths(total: number, lang: TranslatedLang) {
+  const years = Math.floor(total / 12);
+  const months = total % 12;
+  const unit = (value: number, type: 'year' | 'month') =>
+    new Intl.NumberFormat(lang, { style: 'unit', unit: type, unitDisplay: 'narrow' }).format(value);
+  return [years ? unit(years, 'year') : '', months || !years ? unit(months, 'month') : ''].filter(Boolean).join(' ');
+}
+
 export const fmtAge = (a: number, lang: CaseLang) => {
+  if (lang !== 'ko' && lang !== 'en') return localizedMonths(Math.round(a * 12), lang);
   const y = Math.floor(a);
   const m = Math.round((a - y) * 12);
   if (m >= 12) return lang === 'ko' ? `만 ${y + 1}세` : `age ${y + 1}`;
@@ -152,6 +239,7 @@ export const fmtAge = (a: number, lang: CaseLang) => {
   return m > 0 ? `age ${y}y ${m}m` : `age ${y}`;
 };
 export const fmtDur = (mo: number, lang: CaseLang) => {
+  if (lang !== 'ko' && lang !== 'en') return localizedMonths(mo, lang);
   const y = Math.floor(mo / 12);
   const m = mo % 12;
   if (lang === 'ko') return y > 0 ? (m > 0 ? `${y}년 ${m}개월` : `${y}년`) : `${m}개월`;
@@ -159,6 +247,7 @@ export const fmtDur = (mo: number, lang: CaseLang) => {
 };
 export const ymText = (dec: number, lang: CaseLang) => {
   const t = Math.round(dec * 12);
+  if (lang !== 'ko' && lang !== 'en') return localizedMonths(t, lang);
   const y = Math.floor(t / 12);
   const m = t % 12;
   if (lang === 'ko') return m > 0 ? `${y}세 ${m}개월` : `${y}세`;
@@ -168,6 +257,7 @@ export const gapYM = (dec: number, lang: CaseLang) => {
   const t = Math.round(dec * 12);
   const sign = t > 0 ? '+' : t < 0 ? '−' : '';
   const a = Math.abs(t);
+  if (lang !== 'ko' && lang !== 'en') return sign + localizedMonths(a, lang);
   const y = Math.floor(a / 12);
   const m = a % 12;
   const body =

@@ -2,6 +2,7 @@
 // treatment_cases 는 PHI라 RLS 전면 차단(anon 정책 없음) → Supabase 직접 조회 불가, service_role 을 쥔 ai-server만 읽는다.
 // 반환은 published 된 비식별 snapshot 뿐(차트번호 없음).
 import type { CaseData } from '@/features/hospital/lib/caseChartsStandalone';
+import type { CaseLang } from './casesText';
 
 const BASE = import.meta.env.VITE_AI_SERVER_URL?.replace(/\/$/, '') || 'http://localhost:4000';
 
@@ -10,6 +11,7 @@ export interface TreatmentCaseStory {
   story: string;
   title_en?: string; // 영어판(cases/case_stories.json 에서 같이 실림). 없으면 한국어 폴백.
   story_en?: string;
+  translations?: Partial<Record<CaseLang, { title: string; story: string }>>;
 }
 
 export interface TreatmentCase {

@@ -47,6 +47,10 @@ interface ChartLabels {
   tooltip: (h: number, age: number) => string;
   trendY: string; // 예측키 추세 y축 제목
   noBoneAge: string;
+  ageAxis: string;
+  heightAxis: string;
+  visitAge?: (age: number) => string;
+  visitGap?: (gap: number) => string;
 }
 const KO_LABELS: ChartLabels = {
   pahLine: '최종 예상키',
@@ -54,6 +58,8 @@ const KO_LABELS: ChartLabels = {
   tooltip: (h, age) => `실측 ${h}cm @ 만 ${age.toFixed(1)}세`,
   trendY: '예측키 (cm)',
   noBoneAge: '뼈나이가 측정된 회차가 없어 예측키 추세를 표시할 수 없습니다.',
+  ageAxis: 'Age (years)',
+  heightAxis: 'Height (cm)',
 };
 const labelsOf = (d: CaseData): ChartLabels => ({ ...KO_LABELS, ...(d.labels ?? {}) });
 
@@ -172,13 +178,13 @@ function renderGrowth(canvas: HTMLCanvasElement, d: CaseData): void {
       },
       scales: {
         x: {
-          type: 'linear', title: { display: true, text: 'Age (years)', font: { size: 12 } },
+          type: 'linear', title: { display: true, text: L.ageAxis, font: { size: 12 } },
           min: X_MIN, max: X_MAX,
           ticks: { stepSize: 1, font: { size: 11 }, callback: (v) => (Number.isInteger(Number(v)) ? `${v}` : '') },
           grid: { color: 'rgba(0,0,0,0.04)' },
         },
         y: {
-          title: { display: true, text: 'Height (cm)', font: { size: 12 } },
+          title: { display: true, text: L.heightAxis, font: { size: 12 } },
           min: Y_MIN, max: yMax, ticks: { stepSize: 5, font: { size: 11 } },
           grid: { color: 'rgba(0,0,0,0.04)' },
         },
@@ -280,11 +286,11 @@ function renderTrend(canvas: HTMLCanvasElement, gridEl: HTMLElement, d: CaseData
   gridEl.innerHTML = rows.map((r) => {
     const delta = r.ba - r.ca, good = delta <= 0, baYM = splitBoneAgeYM(r.ba);
     return `<div style="line-height:1.35${r.followup ? ';background:#faf5ff;border-radius:6px' : ''}">
-      ${r.followup ? '<div style="font-size:9px;font-weight:800;color:#9333ea">추적</div>' : ''}
+      ${r.followup && !L.visitAge ? '<div style="font-size:9px;font-weight:800;color:#9333ea">추적</div>' : ''}
       ${r.date ? `<div style="font-size:10px;font-weight:700;color:#334155">${fmtDate(r.date)}</div>` : ''}
-      <div style="font-size:10px;color:#94a3b8">만 ${r.caY}세 ${r.caM}개월</div>
-      <div style="font-size:10px;color:#f97316">뼈 ${baYM.y}세 ${baYM.m}개월</div>
-      <div style="font-size:10px;font-weight:700;color:${good ? '#059669' : '#f43f5e'}">${fmtDeltaYM(delta)}</div>
+      <div style="font-size:10px;color:#94a3b8">${L.visitAge?.(r.ca) ?? `만 ${r.caY}세 ${r.caM}개월`}</div>
+      <div style="font-size:10px;color:#f97316">${L.visitAge?.(r.ba) ?? `뼈 ${baYM.y}세 ${baYM.m}개월`}</div>
+      <div style="font-size:10px;font-weight:700;color:${good ? '#059669' : '#f43f5e'}">${L.visitGap?.(delta) ?? fmtDeltaYM(delta)}</div>
     </div>`;
   }).join('');
 }

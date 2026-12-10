@@ -2,7 +2,7 @@
 // 예측키 탭 하단 스트립이 곧 "뼈나이 회차"(실제 나이/뼈나이/차이) 축이다.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { renderGrowth, renderTrend, type CaseData } from '@/features/hospital/lib/caseChartsStandalone';
-import { TEXT, type CaseLang } from './casesText';
+import { TEXT, gapYM, ymText, type CaseLang } from './casesText';
 
 type Tab = 'growth' | 'trend';
 type ChartCanvas = HTMLCanvasElement & { _chart?: { destroy: () => void } };
@@ -14,17 +14,6 @@ const AXIS_W = 46;
 function addAxisLabels(grid: HTMLElement, lang: CaseLang) {
   if (!grid.children.length) return;
   const t = TEXT[lang];
-  for (const cell of [...grid.children]) {
-    const badge = cell.querySelector('div');
-    if (badge && badge.textContent === '추적') badge.remove();
-    for (const line of cell.querySelectorAll('div')) {
-      if (!line.textContent) continue;
-      // 라벨이 생겼으니 칸마다 붙던 "만 "·"뼈 " 접두사는 중복 — 숫자만 남긴다.
-      let s = line.textContent.replace(/^(만|뼈)\s+/, '');
-      if (lang === 'en') s = s.replace(/(\d+)세/g, '$1y').replace(/(\d+)개월/g, '$1m').replace(/(\d+)년/g, '$1y');
-      line.textContent = s;
-    }
-  }
   const label = document.createElement('div');
   label.style.cssText = 'text-align:left;line-height:1.35;font-size:10px;font-weight:700;color:#94a3b8';
   label.innerHTML =
@@ -40,7 +29,16 @@ export function CaseChartTabs({ data, lang }: { data: CaseData; lang: CaseLang }
   const gridRef = useRef<HTMLDivElement>(null);
   const rounds = data.measurements.filter((m) => m.bone_age != null).length;
   const t = TEXT[lang];
-  const chartData = useMemo(() => ({ ...data, labels: t.chart }), [data, t]);
+  const chartData = useMemo(() => ({
+    ...data,
+    labels: {
+      ...t.chart,
+      ageAxis: t.axisAge,
+      heightAxis: `${t.colHeight} (cm)`,
+      visitAge: (age: number) => ymText(age, lang),
+      visitGap: (gap: number) => gapYM(gap, lang),
+    },
+  }), [data, lang, t]);
 
   useEffect(() => {
     const cv = canvasRef.current;
@@ -55,10 +53,10 @@ export function CaseChartTabs({ data, lang }: { data: CaseData; lang: CaseLang }
       }
     } else if (gridRef.current) {
       renderTrend(cv, gridRef.current, chartData);
-      addAxisLabels(gridRef.current, lang);
+      if (rounds > 0) addAxisLabels(gridRef.current, lang);
     }
     return () => cv._chart?.destroy();
-  }, [tab, chartData, lang]);
+  }, [tab, chartData, lang, rounds]);
 
   return (
     <div>
@@ -77,7 +75,7 @@ export function CaseChartTabs({ data, lang }: { data: CaseData; lang: CaseLang }
         ))}
       </div>
       {/* 예측키 탭은 회차 수만큼 폭이 필요해 가로 스크롤 — 차트와 하단 회차 축이 같이 움직여야 열이 맞는다. */}
-      <div className="mt-3 overflow-x-auto">
+      <div dir="ltr" className="mt-3 overflow-x-auto">
         <div style={tab === 'trend' ? { minWidth: `${Math.max(280, rounds * 64 + AXIS_W + 12)}px` } : undefined}>
           <div className="h-[280px]">
             <canvas ref={canvasRef} />

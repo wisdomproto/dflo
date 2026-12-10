@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { TreatmentCase } from './treatmentCaseService';
 import { CaseChartTabs } from './CaseChartTabs';
+import { CaseNote } from './CaseNote';
 import { TEXT, fmtAge, fmtDur, gapYM, nameText, tagText, ymText, type CaseLang } from './casesText';
 
 // 뼈나이 촬영 회차별 원자료 — 회차마다 실제 나이 대비 뼈나이가 어떻게 움직였는지가 이 치료의 핵심 근거.
@@ -65,7 +66,6 @@ export function CaseCard({ c, lang }: { c: TreatmentCase; lang: CaseLang }) {
   const isF = c.gender === '여';
   const accent = isF ? '#d6336c' : '#2563EB';
   const hasFollowup = c.chart.measurements.some((m) => m.followup);
-  const story = lang === 'en' && c.story?.story_en ? { title: c.story.title_en ?? '', story: c.story.story_en } : c.story;
   const parents = [
     { label: t.father, v: c.fa },
     { label: t.mother, v: c.mo },
@@ -137,19 +137,7 @@ export function CaseCard({ c, lang }: { c: TreatmentCase; lang: CaseLang }) {
         )}
 
         {/* 원장 노트는 접힌 상태에서도 읽히게 — 펼침은 그래프·회차 데이터 전용. */}
-        {story && (
-          <div className="mt-3">
-            <div className="text-[11px] font-bold tracking-wide text-slate-400">{t.doctorNote}</div>
-            <h3 className="mt-1 text-[15px] font-extrabold text-slate-900">{story.title}</h3>
-            <div className="mt-2 space-y-2.5">
-              {story.story.split(/\n{2,}/).map((p, i) => (
-                <p key={i} className="text-[13.5px] leading-[1.75] text-slate-700">
-                  {p}
-                </p>
-              ))}
-            </div>
-          </div>
-        )}
+        {c.story && <CaseNote key={lang} content={c.story} lang={lang} />}
 
         <button
           type="button"

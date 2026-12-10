@@ -462,7 +462,7 @@ export const router = createBrowserRouter([
 
   // /cases — 설문 완료 환자에게 PIN 과 함께 안내하는 치료사례 페이지(비공개·noindex).
   {
-    path: '/cases',
+    path: '/cases/:lang?',
     element: (
       <Suspense fallback={<SuspenseFallback />}>
         <TreatmentCasesPage />
