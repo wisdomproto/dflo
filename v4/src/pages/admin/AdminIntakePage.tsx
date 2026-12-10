@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -14,6 +14,7 @@ import {
   type IntakeWorkflowSnapshot, type PatientStage, type PatientStatus,
 } from '@/features/admin/services/intakeWorkflowService';
 import IntakeSubmissionDetail from '@/features/admin/components/IntakeSubmissionDetail';
+import { readWhatsAppIntakeLink, whatsappChatUrl, whatsappPhone } from '@/features/admin/whatsappChat';
 import { countryFlag, countryLabel } from '@/shared/data/countries';
 import type { IntakeSubmission, IntakeLang } from '@/features/intake/types';
 
@@ -156,6 +157,22 @@ export default function AdminIntakePage() {
   const [conversationName, setConversationName] = useState('');
   const [addingConversation, setAddingConversation] = useState(false);
   const [memoTarget, setMemoTarget] = useState<IntakeSubmission | null>(null);
+  const [whatsAppLink, setWhatsAppLink] = useState(() => readWhatsAppIntakeLink(window.location.hash));
+
+  useEffect(() => {
+    if (whatsAppLink && readWhatsAppIntakeLink(window.location.hash)) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
+  }, [whatsAppLink]);
+
+  const whatsAppMatches = useMemo(() => whatsAppLink ? subs.filter((sub) => (
+    whatsAppLink.submissions.includes(sub.id)
+    || (whatsAppLink.phone !== null && whatsappPhone(sub.phone) === whatsAppLink.phone)
+  )) : [], [subs, whatsAppLink]);
+  const linkedSubmissionId = !loading && whatsAppMatches.length === 1 ? whatsAppMatches[0].id : null;
+  useEffect(() => {
+    if (linkedSubmissionId) setSelectedId(linkedSubmissionId);
+  }, [linkedSubmissionId]);
 
   // 전체를 한 번 읽고 국가·상태는 화면에서 필터링한다.
   async function load() {
@@ -236,6 +253,22 @@ export default function AdminIntakePage() {
 
   return (
     <div className="space-y-4">
+      {whatsAppLink && !loading && !loadError && whatsAppMatches.length !== 1 && (
+        <section aria-label="왓츠앱 연결 설문" className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p>{whatsAppMatches.length ? '왓츠앱 대화와 연결할 설문을 선택하세요.' : '이 왓츠앱 대화와 일치하는 설문을 찾지 못했습니다.'}</p>
+            <button type="button" className="font-semibold text-blue-700" onClick={() => setWhatsAppLink(null)}>닫기</button>
+          </div>
+          {whatsAppMatches.length > 0 && <div className="mt-2 flex flex-wrap gap-2">
+            {whatsAppMatches.map((sub) => (
+              <button key={sub.id} type="button" className="rounded-md border border-blue-200 bg-white px-3 py-2 text-blue-800"
+                onClick={() => { showPatient(sub.id); setWhatsAppLink(null); }}>
+                {sub.name || sub.name_en || '이름 없음'} · {new Date(sub.created_at).toLocaleDateString('ko-KR')}
+              </button>
+            ))}
+          </div>}
+        </section>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-bold text-gray-900">환자 접수 및 진료 관리</h1>
@@ -419,6 +452,12 @@ export default function AdminIntakePage() {
 
         {/* Detail */}
         <div className="space-y-3 scroll-mt-4" id="intake-selected">
+          {selected && (
+            <a href={whatsappChatUrl(selected)} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+              왓츠앱 대화 열기
+            </a>
+          )}
           {selected && staffSignedIn && snapshot && (
             <IntakeConversationSummary
               key={selected.id}

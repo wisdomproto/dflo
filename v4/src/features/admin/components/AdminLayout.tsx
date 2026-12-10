@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
 import { pendingCount } from '@/features/admin/services/intakeSubmissionService';
+import { whatsappChatUrl } from '@/features/admin/whatsappChat';
 
 // ================================================
 // AdminLayout - 187 성장케어 v4
@@ -23,6 +24,7 @@ const MARKETING_ITEM = { to: '/marketing', icon: '📣', label: '마케팅', end
 // external: 관리자 셸 밖 페이지 → 새 탭(환자에게 보여주는 화면이라 상담 중 따로 띄운다).
 const CONSULT_ITEMS = [
   { to: '/admin/intake', icon: '📥', label: '설문 접수', end: false },
+  { to: whatsappChatUrl(), icon: '💬', label: '왓츠앱 채팅', end: false, external: true },
   { to: '/admin/referral', icon: '📝', label: '소견서 작성', end: false },
   { to: '/cases', icon: '🌱', label: '치료사례 (환자용)', end: false, external: true },
   { to: '/187-vs-standard.html', icon: '📊', label: '187 vs. Standard', end: false, external: true },
